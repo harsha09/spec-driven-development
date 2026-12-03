@@ -30,7 +30,7 @@ Read `.sdd/skill-config.yaml`. Keys are listed in `skills/product-config.md`.
 ## Procedure
 
 1. Read the design Acceptance table and the constitution. A scenario that fights the constitution is a question, not a test you quietly drop.
-2. Turn each acceptance row into steps a person can follow on this product. Use the environment the person already described. If there is no environment, ask. Do not invent seed data.
+2. Turn each acceptance row into steps a person can follow on this product. Use the environment the person already described. If there is no environment, ask. Do not invent seed data. List each fixture the cases use, its source, and the command that refreshes it, on the "Branch / flags / seed data" line. Mark a fixture that no command can rebuild as frozen, with an owner.
 3. Under each scenario, name the evidence to keep: the command from `verify_commands`, or the screen the person should quote. Do not fill in the result.
 4. Write Tried as a single sentence: the person has not recorded a result. Write Not tried as the exclusions from the design's Out of scope, plus any acceptance row you could not turn into steps.
 5. Stop. The person records the result in their own words. On `team-software` they sign with `sdd team signoff`.

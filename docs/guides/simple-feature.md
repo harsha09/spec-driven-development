@@ -65,6 +65,27 @@ sdd complete --no-agent
 
 ---
 
+## Record where your test data comes from
+
+Do this so a later change can refresh every fixture, and no test quietly keeps old output.
+
+In `local-test-plan.md`, under **Environment**, use the `Branch / flags / seed data:` line to list each saved fixture the cases use. For each one, write:
+
+- the file path,
+- where the data comes from (a script, a synthetic sample, or a one-time capture),
+- the exact command that refreshes it.
+
+~~~~markdown
+- Branch / flags / seed data:
+  - `tests/fixtures/report-sample.json`: synthetic sample; refresh with `npm run fixtures:refresh`
+  - `tests/fixtures/report-large.json`: synthetic, 10k rows; refresh with `npm run fixtures:refresh -- --large`
+  - `tests/fixtures/legacy-export.csv`: one-time capture, frozen; owner: QA lead; do not edit
+~~~~
+
+If a fixture cannot be rebuilt by a command, replace it with a synthetic sample, or mark it **frozen** with an owner, as in the last line. When an earlier change lands under yours, rerun every refresh command in this list before you run the tests again.
+
+---
+
 ## Example `feature.md` (paste and edit)
 
 ```markdown
