@@ -222,18 +222,25 @@ async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
   if (st) {
     const raw = await readNoFollow(lockPath);
     if (raw === null) return "held";
-    const pid = Number(raw.trim());
+    const trimmed = raw.trim();
     const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((raw.trim() === "" && fresh) || processAlive(pid)) return "held";
-    const expected = raw.trim();
-    if (expected !== "") {
-      const again = await readNoFollow(lockPath);
-      if (again?.trim() === expected && !processAlive(pid)) {
-        try {
-          await unlink(lockPath);
-        } catch (err) {
-          if (!isEnoent(err)) return "held";
-        }
+    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
+      return "held";
+    }
+    const expected = trimmed;
+    const again = await readNoFollow(lockPath);
+    if (again?.trim() !== expected) return "held";
+    if (expected === "") {
+      try {
+        await unlink(lockPath);
+      } catch (err) {
+        if (!isEnoent(err)) return "held";
+      }
+    } else if (!processAlive(Number(expected))) {
+      try {
+        await unlink(lockPath);
+      } catch (err) {
+        if (!isEnoent(err)) return "held";
       }
     }
   }

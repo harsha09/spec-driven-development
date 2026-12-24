@@ -1,8 +1,14 @@
+import { mkdtemp, unlink, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "pathe";
 import { describe, expect, it } from "vitest";
 import {
   __leaseHolderMarkForTests,
   __leaseListenScriptForTests,
+  __leaseLockFreshMsForTests,
+  __looksLikeHolderForTests,
   __setLeaseCommandProbeForTests,
+  __tryCreateAllocationLockForTests,
   holderState,
   processAlive,
 } from "../sandbox/lease.js";
@@ -54,6 +60,30 @@ describe("sandbox lease internals", () => {
     } finally {
       __setLeaseCommandProbeForTests(null);
     }
+  });
+
+  it("treats a live pid missing from a ps snapshot as unknown", async () => {
+    const port = 45_010;
+    const id = "demo-change";
+    const snapshot = new Map<number, string>();
+    expect(await holderState(process.pid, port, id, snapshot)).toBe("unknown");
+  });
+
+  it("does not confuse lease ids that share a prefix", () => {
+    const port = 45_000;
+    const cmd = `node -e 'x' ${__leaseHolderMarkForTests} ${port} sdd-holder:demo-2`;
+    expect(__looksLikeHolderForTests(cmd, port, "demo")).toBe(false);
+    expect(__looksLikeHolderForTests(cmd, port, "demo-2")).toBe(true);
+  });
+
+  it("removes a stale empty allocation lock file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdd-lease-lock-"));
+    const lockPath = join(dir, ".lock-leases");
+    await writeFile(lockPath, "");
+    const stale = new Date(Date.now() - __leaseLockFreshMsForTests - 5_000);
+    await utimes(lockPath, stale, stale);
+    expect(await __tryCreateAllocationLockForTests(lockPath)).toBe("ok");
+    await unlink(lockPath);
   });
 
   it("reads pid 1 with an injected probe without assuming privilege", async () => {

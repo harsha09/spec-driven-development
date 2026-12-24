@@ -181,7 +181,7 @@ export function __setLeaseCommandProbeForTests(
 
 async function probeCommand(pid: number, snapshot?: PsSnapshot): Promise<CommandProbe> {
   if (commandOfOverride) return commandOfOverride(pid);
-  if (snapshot) {
+  if (snapshot !== undefined) {
     const command = snapshot.get(pid);
     return command === undefined ? { kind: "missing" } : { kind: "found", command };
   }
@@ -206,9 +206,7 @@ async function probeCommand(pid: number, snapshot?: PsSnapshot): Promise<Command
 
 function looksLikeHolder(command: string, port: number, leaseId: string): boolean {
   if (!command.includes(HOLDER_MARK)) return false;
-  if (!command.includes(holderArgvToken(leaseId))) return false;
-  const portMatch = command.includes(` ${port} `) || command.trimEnd().endsWith(` ${port}`);
-  return portMatch;
+  return command.trimEnd().endsWith(` ${port} ${holderArgvToken(leaseId)}`);
 }
 
 type HolderState = "holder" | "dead" | "other" | "unknown";
@@ -227,7 +225,10 @@ export async function holderState(
   if (!processAlive(pid)) return "dead";
   const probe = await probeCommand(pid, snapshot);
   if (probe.kind === "unknown") return "unknown";
-  if (probe.kind === "missing") return "dead";
+  if (probe.kind === "missing") {
+    if (snapshot !== undefined) return processAlive(pid) ? "unknown" : "dead";
+    return "dead";
+  }
   return looksLikeHolder(probe.command, port, leaseId) ? "holder" : "other";
 }
 
@@ -372,11 +373,23 @@ async function writeTable(dir: string, leases: LeaseRow[]): Promise<string | nul
   return null;
 }
 
-async function removeStaleLockIfUnheld(lockPath: string): Promise<void> {
+async function removeStaleLockIfUnheld(lockPath: string, st: Stats): Promise<void> {
   const raw = await readNoFollow(lockPath);
   if (raw === null) return;
   const expected = raw.trim();
-  if (expected === "") return;
+  if (expected === "") {
+    if (Date.now() - st.mtimeMs < LOCK_FRESH_MS) return;
+    const again = await readNoFollow(lockPath);
+    if (again?.trim() !== "") return;
+    try {
+      await unlink(lockPath);
+    } catch (err) {
+      if (!isEnoent(err)) {
+        // Another writer claimed or refreshed the lock.
+      }
+    }
+    return;
+  }
   const pid = Number(expected);
   if (processAlive(pid)) return;
   const again = await readNoFollow(lockPath);
@@ -402,10 +415,12 @@ async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
   if (st) {
     const raw = await readNoFollow(lockPath);
     if (raw === null) return "held";
-    const pid = Number(raw.trim());
+    const trimmed = raw.trim();
     const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((raw.trim() === "" && fresh) || processAlive(pid)) return "held";
-    await removeStaleLockIfUnheld(lockPath);
+    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
+      return "held";
+    }
+    await removeStaleLockIfUnheld(lockPath, st);
   }
   try {
     const fh = await open(
@@ -654,3 +669,16 @@ export async function releaseLease(repo: string, id: string): Promise<string | n
 /** @internal Exported for drift and holder-shape tests. */
 export const __leaseListenScriptForTests = LISTEN_SCRIPT;
 export const __leaseHolderMarkForTests = HOLDER_MARK;
+export const __leaseLockFreshMsForTests = LOCK_FRESH_MS;
+
+/** @internal Try to create the allocation lock file (for stale-lock unit tests). */
+export async function __tryCreateAllocationLockForTests(
+  lockPath: string,
+): Promise<"ok" | "held" | "error"> {
+  return createLock(lockPath);
+}
+
+/** @internal Holder argv matching (prefix-collision tests). */
+export function __looksLikeHolderForTests(command: string, port: number, leaseId: string): boolean {
+  return looksLikeHolder(command, port, leaseId);
+}
