@@ -27,6 +27,7 @@
     "lint:fix": "biome check packages/core/src packages/cli/src --write",
     "format": "biome format packages/core/src packages/cli/src --write",
     "typecheck": "pnpm -r run typecheck",
+    "check:forbidden-data": "pnpm --filter @structured-vibe-coding/core exec vitest run src/__tests__/forbidden-data.precommit.test.ts",
     "sdd": "pnpm --filter @structured-vibe-coding/cli exec node ./dist/index.js",
     "publish:npm": "pnpm build && pnpm test && pnpm --filter @structured-vibe-coding/core publish --access public && pnpm --filter @structured-vibe-coding/cli publish --access public",
     "publish:npm:dry": "pnpm --filter @structured-vibe-coding/core publish --dry-run --no-git-checks && pnpm --filter @structured-vibe-coding/cli publish --dry-run --no-git-checks",

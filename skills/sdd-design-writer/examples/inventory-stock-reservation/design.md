@@ -86,10 +86,10 @@ Chosen: compare-and-set on one ledger row, because a warehouse lock blocks unrel
 
 ## Acceptance
 
-| # | Scenario | Expected |
-| --- | --- | --- |
-| 1 | Two concurrent reserves of one remaining unit | One hold is stored, the other call is rejected, on-hand is unchanged, and reserved is one. |
-| 2 | Commit of a held reservation | The state is committed, on-hand decreases by the quantity, and reserved decreases by the same quantity. |
-| 3 | The same commit key is retried after success | The second response equals the stored result and the counts stay unchanged. |
-| 4 | The sweeper runs after expiry | The state is released, reserved decreases, and a later commit is rejected. |
-| 5 | Reserve more units than are available | The call is rejected, no reservation row is stored, and both counts stay unchanged. |
+| # | Persona | Scenario | Expected |
+| --- | --- | --- | --- |
+| 1 | alice | Two concurrent reserves of one remaining unit | One hold is stored, the other call is rejected, on-hand is unchanged, and reserved is one. |
+| 2 | bob | Commit of a held reservation | The state is committed, on-hand decreases by the quantity, and reserved decreases by the same quantity. |
+| 3 | alice | The same commit key is retried after success | The second response equals the stored result and the counts stay unchanged. |
+| 4 | bob | The sweeper runs after expiry | The state is released, reserved decreases, and a later commit is rejected. |
+| 5 | alice | Reserve more units than are available | The call is rejected, no reservation row is stored, and both counts stay unchanged. |

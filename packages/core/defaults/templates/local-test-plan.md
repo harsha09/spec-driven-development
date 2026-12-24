@@ -9,10 +9,10 @@
 
 ## Cases
 
-| # | Case | Steps | Expected |
-|---|------|-------|----------|
-| 1 | Happy path | | |
-| 2 | | | |
+| # | Persona | Case | Steps | Expected |
+|---|---------|------|-------|----------|
+| 1 | alice | Happy path | | |
+| 2 | bob | | | |
 
 ## Out of scope this change
 

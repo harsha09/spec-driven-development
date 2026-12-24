@@ -32,7 +32,7 @@ least three rows.
 
 Out of scope: at least three bullets.
 
-Acceptance: a table with columns Scenario and Expected, at least four rows.
+Acceptance: a table with columns Persona, Scenario, and Expected, at least four rows.
 -->
 
 ## Approach
@@ -73,4 +73,9 @@ Acceptance: a table with columns Scenario and Expected, at least four rows.
 
 ## Acceptance
 
--
+| # | Persona | Scenario | Expected |
+|---|---------|----------|------------|
+| 1 | alice | | |
+| 2 | bob | | |
+| 3 | | | |
+| 4 | | | |

@@ -6,6 +6,7 @@ import {
   parseTasksBackportHints,
   resolveChangeId,
   runDecisionCheck,
+  runPersonalDataGuard,
   saveChangeMeta,
   tasksMissingTwinPr,
 } from "@structured-vibe-coding/core";
@@ -24,7 +25,7 @@ export const checkCmd = defineCommand({
   meta: {
     name: "check",
     description:
-      "Check decision references, and backport planning and twin merge state for the active change",
+      "Check decision references, forbidden personal data, personas, and backport planning for the active change",
   },
   args: {
     change: { type: "string", description: "Change id", alias: "c" },
@@ -38,10 +39,17 @@ export const checkCmd = defineCommand({
       if (decisions.exitCode !== 0) exitCode = decisions.exitCode;
       if (decisions.stdout) sections.push(decisions.stdout);
 
-      // Backport checks need a change. With no active change and no --change, skip them.
       const hasChange = Boolean(args.change) || Boolean(await getActiveChangeId(root, config));
+      const changeIdForGuard = hasChange
+        ? await resolveChangeId(root, config, args.change)
+        : undefined;
+      const guard = await runPersonalDataGuard(root, config, changeIdForGuard);
+      if (guard.exitCode !== 0) exitCode = guard.exitCode;
+      if (guard.stdout) sections.push(guard.stdout);
+
+      // Backport checks need a change. With no active change and no --change, skip them.
       if (hasChange) {
-        const id = await resolveChangeId(root, config, args.change);
+        const id = changeIdForGuard!;
         const ctx = await buildContext(root, config, id);
         // A check only reads. Write meta.yaml back only when a twin's recorded state changed,
         // so running it does not dirty the working tree.

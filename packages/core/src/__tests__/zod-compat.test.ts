@@ -39,6 +39,12 @@ describe("zod 4 validation keeps the previous sentences", () => {
         domain_sync: { mode: "never", anchored_domains: [] },
       },
       policy: { gates: "soft", task_checks: "strict" },
+      forbidden_data: {
+        enabled: true,
+        local_file: ".sdd-forbidden-terms.local",
+        env_var: "SDD_FORBIDDEN_TERMS",
+      },
+      personas: { project_dir: "personas" },
     });
     expect(ConfigSchema.parse({ policy: {} }).policy).toEqual({
       gates: "soft",

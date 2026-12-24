@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SDD persona",
+  "type": "object",
+  "required": ["id", "display_name", "role"],
+  "properties": {
+    "id": { "type": "string" },
+    "display_name": { "type": "string" },
+    "role": { "type": "string" }
+  },
+  "additionalProperties": true
+}

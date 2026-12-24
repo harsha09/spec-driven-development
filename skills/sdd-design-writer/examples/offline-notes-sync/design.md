@@ -89,10 +89,10 @@ Chosen: an operation log with a visible conflict, because a newest-timestamp rul
 
 ## Acceptance
 
-| # | Scenario | Expected |
-| --- | --- | --- |
-| 1 | Edit with no route, force the app to quit, and open it again | The typed text is present and exactly one operation is unacknowledged. |
-| 2 | A second device gains a route after that edit | The operation appears there once and a second pull does not duplicate it. |
-| 3 | Both devices edit the same sentence while offline | Both versions stay visible. Neither version is dropped automatically. |
-| 4 | The same push is retried with the same body | The server stores one operation and acknowledges it once. |
-| 5 | One device deletes the note and the other edits it | A conflict is visible and both the delete and the edit can still be read. |
+| # | Persona | Scenario | Expected |
+| --- | --- | --- | --- |
+| 1 | alice | Edit with no route, force the app to quit, and open it again | The typed text is present and exactly one operation is unacknowledged. |
+| 2 | bob | A second device gains a route after that edit | The operation appears there once and a second pull does not duplicate it. |
+| 3 | alice | Both devices edit the same sentence while offline | Both versions stay visible. Neither version is dropped automatically. |
+| 4 | bob | The same push is retried with the same body | The server stores one operation and acknowledges it once. |
+| 5 | alice | One device deletes the note and the other edits it | A conflict is visible and both the delete and the edit can still be read. |

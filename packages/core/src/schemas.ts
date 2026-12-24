@@ -168,6 +168,25 @@ export const ConfigSchema = z.object({
       token_env: z.string(),
     })
     .optional(),
+  /**
+   * Optional scan of git-tracked files for literals listed in a local, uncommitted
+   * file or in an env var. Matches are reported by path and line only.
+   */
+  forbidden_data: z
+    .object({
+      enabled: z.boolean().default(true),
+      local_file: z.string().default(".sdd-forbidden-terms.local"),
+      env_var: z.string().default("SDD_FORBIDDEN_TERMS"),
+    })
+    .prefault({}),
+  /** Synthetic personas for acceptance cases (under `.sdd/<project_dir>`). */
+  personas: z
+    .object({
+      project_dir: z.string().default("personas"),
+      /** Project-relative to `.sdd/`, for example `personas.schema.json`. */
+      schema_file: z.string().optional(),
+    })
+    .prefault({}),
 });
 
 export const ChangeMetaSchema = z.object({
