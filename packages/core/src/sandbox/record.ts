@@ -185,14 +185,18 @@ const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
 const LOCK_FRESH_MS = 1_000;
 
+const PID_MAX = 2 ** 31 - 1;
+
 function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-    return code !== "ESRCH";
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    return false;
   }
 }
 
@@ -218,13 +222,26 @@ async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
   if (st) {
     const raw = await readNoFollow(lockPath);
     if (raw === null) return "held";
-    const pid = Number(raw.trim());
+    const trimmed = raw.trim();
     const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((raw.trim() === "" && fresh) || processAlive(pid)) return "held";
-    try {
-      await unlink(lockPath);
-    } catch (err) {
-      if (!isEnoent(err)) return "held";
+    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
+      return "held";
+    }
+    const expected = trimmed;
+    const again = await readNoFollow(lockPath);
+    if (again?.trim() !== expected) return "held";
+    if (expected === "") {
+      try {
+        await unlink(lockPath);
+      } catch (err) {
+        if (!isEnoent(err)) return "held";
+      }
+    } else if (!processAlive(Number(expected))) {
+      try {
+        await unlink(lockPath);
+      } catch (err) {
+        if (!isEnoent(err)) return "held";
+      }
     }
   }
   try {

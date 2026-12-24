@@ -13,6 +13,7 @@ import { type SandboxProfile, profileEnv } from "./profile.js";
 const PORT_BASE = 45_000;
 const PORT_SPAN = 10;
 const PORT_MAX = 45_999;
+const PID_MAX = 2 ** 31 - 1;
 const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
 const LOCK_FRESH_MS = 1_000;
@@ -20,22 +21,27 @@ const LEAVE = "A sandbox path cannot leave the repository.\n";
 const TABLE_FILE = "leases.json";
 const LOCK_FILE = ".lock-leases";
 const BUILD_DIR = "build";
-
-/** Appears in the holder's command line, so a holder can be told from any other process. */
-const HOLDER_MARK = 'server.listen({ port, host: "127.0.0.1", exclusive: true }';
 const PS_DEADLINE_MS = 5_000;
 const BUSY_NAMED_MAX = 20;
 
 const LISTEN_SCRIPT = [
   'const net = require("net");',
   "const port = Number(process.argv[1]);",
+  "const token = process.argv[2] ?? '';",
   "if (!Number.isInteger(port) || port < 1024 || port > 65535) process.exit(1);",
+  "if (!/^sdd-holder:/.test(token)) process.exit(1);",
   "const server = net.createServer();",
   'server.on("error", () => process.exit(1));',
   'server.listen({ port, host: "127.0.0.1", exclusive: true }, () => {',
   '  process.stdout.write("ok\\n");',
   "});",
 ].join("");
+
+/** Appears in the holder's command line, so a holder can be told from any other process. */
+const HOLDER_MARK = 'server.listen({ port, host: "127.0.0.1", exclusive: true }';
+if (!LISTEN_SCRIPT.includes(HOLDER_MARK)) {
+  throw new Error("HOLDER_MARK is out of sync with LISTEN_SCRIPT");
+}
 
 const LeaseRowSchema = z
   .object({
@@ -76,6 +82,11 @@ function isEnoent(err: unknown): boolean {
   return errnoCode(err) === "ENOENT";
 }
 
+function isPermDenied(err: unknown): boolean {
+  const code = errnoCode(err);
+  return code === "EPERM" || code === "EACCES";
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -93,14 +104,21 @@ function inside(parent: string, child: string): boolean {
   );
 }
 
-function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+export function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return errnoCode(err) !== "ESRCH";
+    const code = errnoCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    return false;
   }
+}
+
+function holderArgvToken(leaseId: string): string {
+  return `sdd-holder:${leaseId}`;
 }
 
 function expectedBuildDir(id: string): string {
@@ -148,8 +166,25 @@ function psText(args: string[]): Promise<string | null> {
   });
 }
 
-/** The command line of a live process, or null when it cannot be read. */
-async function commandOf(pid: number): Promise<string | null> {
+type PsSnapshot = Map<number, string>;
+
+let commandOfOverride: ((pid: number) => Promise<CommandProbe>) | null = null;
+
+type CommandProbe = { kind: "found"; command: string } | { kind: "unknown" } | { kind: "missing" };
+
+/** @internal Overrides command lookup in unit tests. */
+export function __setLeaseCommandProbeForTests(
+  probe: ((pid: number) => Promise<CommandProbe>) | null,
+): void {
+  commandOfOverride = probe;
+}
+
+async function probeCommand(pid: number, snapshot?: PsSnapshot): Promise<CommandProbe> {
+  if (commandOfOverride) return commandOfOverride(pid);
+  if (snapshot !== undefined) {
+    const command = snapshot.get(pid);
+    return command === undefined ? { kind: "missing" } : { kind: "found", command };
+  }
   if (process.platform === "linux") {
     try {
       const raw = await readFile(`/proc/${pid}/cmdline`);
@@ -157,19 +192,21 @@ async function commandOf(pid: number): Promise<string | null> {
         .toString("utf8")
         .split("\0")
         .filter((arg) => arg.length > 0);
-      if (args.length > 0) return args.join(" ");
-    } catch {
+      if (args.length > 0) return { kind: "found", command: args.join(" ") };
+    } catch (err) {
+      if (isPermDenied(err)) return { kind: "unknown" };
       // Fall back to ps below.
     }
   }
-  // macOS has no /proc. ps is the same on macOS and Linux for these flags.
   const text = await psText(["-ww", "-o", "command=", "-p", String(pid)]);
   const line = text?.trim() ?? "";
-  return line === "" ? null : line;
+  if (line === "") return { kind: "unknown" };
+  return { kind: "found", command: line };
 }
 
-function looksLikeHolder(command: string, port: number): boolean {
-  return command.includes(HOLDER_MARK) && command.trimEnd().endsWith(` ${port}`);
+function looksLikeHolder(command: string, port: number, leaseId: string): boolean {
+  if (!command.includes(HOLDER_MARK)) return false;
+  return command.trimEnd().endsWith(` ${port} ${holderArgvToken(leaseId)}`);
 }
 
 type HolderState = "holder" | "dead" | "other" | "unknown";
@@ -179,20 +216,35 @@ type HolderState = "holder" | "dead" | "other" | "unknown";
  * belongs to some other process, so it was reused. `unknown`: alive but its command cannot
  * be read, so it is neither killed nor reclaimed.
  */
-async function holderState(pid: number, port: number): Promise<HolderState> {
+export async function holderState(
+  pid: number,
+  port: number,
+  leaseId: string,
+  snapshot?: PsSnapshot,
+): Promise<HolderState> {
   if (!processAlive(pid)) return "dead";
-  const command = await commandOf(pid);
-  if (command === null) return processAlive(pid) ? "unknown" : "dead";
-  return looksLikeHolder(command, port) ? "holder" : "other";
+  const probe = await probeCommand(pid, snapshot);
+  if (probe.kind === "unknown") return "unknown";
+  if (probe.kind === "missing") {
+    if (snapshot !== undefined) return processAlive(pid) ? "unknown" : "dead";
+    return "dead";
+  }
+  return looksLikeHolder(probe.command, port, leaseId) ? "holder" : "other";
 }
 
-async function isHolder(pid: number, port: number): Promise<boolean> {
-  return (await holderState(pid, port)) === "holder";
+async function isHolder(
+  pid: number,
+  port: number,
+  leaseId: string,
+  snapshot?: PsSnapshot,
+): Promise<boolean> {
+  return (await holderState(pid, port, leaseId, snapshot)) === "holder";
 }
 
 export interface BusyHolder {
   pid: number;
   port: number;
+  leaseId: string | null;
 }
 
 /** Every port holder this tool left running on this machine, in any repository. */
@@ -205,29 +257,36 @@ export async function listPortHolders(): Promise<BusyHolder[]> {
     if (!match?.[1] || !match[2]) continue;
     const command = match[2];
     if (!command.includes(HOLDER_MARK)) continue;
-    const port = Number(/\s(\d+)\s*$/.exec(command)?.[1]);
+    const tail = /\s(\d+)\s+(sdd-holder:\S+)\s*$/.exec(command);
+    if (!tail?.[1] || !tail[2]) continue;
+    const port = Number(tail[1]);
     if (!Number.isInteger(port) || port < PORT_BASE || port > PORT_MAX) continue;
-    found.push({ pid: Number(match[1]), port });
+    const leaseId = tail[2].slice("sdd-holder:".length) || null;
+    found.push({ pid: Number(match[1]), port, leaseId });
   }
   return found;
 }
 
 export async function noFreePortMessage(live: LeaseRow[]): Promise<string> {
-  const byPid = new Map<number, number>();
-  for (const row of live) byPid.set(row.pid, row.port);
-  for (const holder of await listPortHolders()) byPid.set(holder.pid, holder.port);
-  const busy = [...byPid.entries()].sort((a, b) => a[1] - b[1]);
+  const byPid = new Map<number, { port: number; leaseId: string }>();
+  for (const row of live) byPid.set(row.pid, { port: row.port, leaseId: row.id });
+  for (const holder of await listPortHolders()) {
+    if (!byPid.has(holder.pid)) {
+      byPid.set(holder.pid, { port: holder.port, leaseId: holder.leaseId ?? "?" });
+    }
+  }
+  const busy = [...byPid.entries()].sort((a, b) => a[1].port - b[1].port);
   if (busy.length === 0) return "No free sandbox port.\n";
   const named = busy
     .slice(0, BUSY_NAMED_MAX)
-    .map(([pid, port]) => `${pid} (port ${port})`)
+    .map(([pid, entry]) => `${pid} (port ${entry.port})`)
     .join(", ");
   const more = busy.length > BUSY_NAMED_MAX ? `, and ${busy.length - BUSY_NAMED_MAX} more` : "";
   return `No free sandbox port. Busy holder pids: ${named}${more}. Stop a leaked holder with kill <pid>.\n`;
 }
 
-async function stopHolder(pid: number, port: number): Promise<void> {
-  if (!(await isHolder(pid, port))) return;
+async function stopHolder(pid: number, port: number, leaseId: string): Promise<void> {
+  if (!(await isHolder(pid, port, leaseId))) return;
   try {
     process.kill(pid, "SIGTERM");
   } catch {
@@ -237,7 +296,7 @@ async function stopHolder(pid: number, port: number): Promise<void> {
     if (!processAlive(pid)) return;
     await delay(10);
   }
-  if (await isHolder(pid, port)) {
+  if (await isHolder(pid, port, leaseId)) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -314,6 +373,37 @@ async function writeTable(dir: string, leases: LeaseRow[]): Promise<string | nul
   return null;
 }
 
+async function removeStaleLockIfUnheld(lockPath: string, st: Stats): Promise<void> {
+  const raw = await readNoFollow(lockPath);
+  if (raw === null) return;
+  const expected = raw.trim();
+  if (expected === "") {
+    if (Date.now() - st.mtimeMs < LOCK_FRESH_MS) return;
+    const again = await readNoFollow(lockPath);
+    if (again?.trim() !== "") return;
+    try {
+      await unlink(lockPath);
+    } catch (err) {
+      if (!isEnoent(err)) {
+        // Another writer claimed or refreshed the lock.
+      }
+    }
+    return;
+  }
+  const pid = Number(expected);
+  if (processAlive(pid)) return;
+  const again = await readNoFollow(lockPath);
+  if (again?.trim() !== expected) return;
+  if (processAlive(pid)) return;
+  try {
+    await unlink(lockPath);
+  } catch (err) {
+    if (!isEnoent(err)) {
+      // Another writer claimed or refreshed the lock.
+    }
+  }
+}
+
 async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
   let st: Stats | null = null;
   try {
@@ -325,14 +415,12 @@ async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
   if (st) {
     const raw = await readNoFollow(lockPath);
     if (raw === null) return "held";
-    const pid = Number(raw.trim());
+    const trimmed = raw.trim();
     const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((raw.trim() === "" && fresh) || processAlive(pid)) return "held";
-    try {
-      await unlink(lockPath);
-    } catch (err) {
-      if (!isEnoent(err)) return "held";
+    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
+      return "held";
     }
+    await removeStaleLockIfUnheld(lockPath, st);
   }
   try {
     const fh = await open(
@@ -418,12 +506,20 @@ async function ensureBuildDir(repo: string, id: string): Promise<string | { erro
   return expectedBuildDir(id);
 }
 
-async function startHolder(port: number, env: Record<string, string>): Promise<number | null> {
-  const child = spawn(process.execPath, ["-e", LISTEN_SCRIPT, String(port)], {
-    detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
-    env,
-  });
+async function startHolder(
+  port: number,
+  leaseId: string,
+  env: Record<string, string>,
+): Promise<number | null> {
+  const child = spawn(
+    process.execPath,
+    ["-e", LISTEN_SCRIPT, String(port), holderArgvToken(leaseId)],
+    {
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+      env,
+    },
+  );
   const ready = await new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), 2_000);
     child.stdout?.once("data", () => {
@@ -473,10 +569,22 @@ function nextPort(leases: LeaseRow[], skipped: Set<number>): number | null {
   return null;
 }
 
+async function psSnapshot(): Promise<PsSnapshot | null> {
+  const text = await psText(["-ww", "-axo", "pid=,command="]);
+  if (text === null) return null;
+  const snapshot = new Map<number, string>();
+  for (const line of text.split("\n")) {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (match?.[1] && match[2]) snapshot.set(Number(match[1]), match[2]);
+  }
+  return snapshot;
+}
+
 async function reclaimDead(leases: LeaseRow[]): Promise<LeaseRow[]> {
+  const snapshot = await psSnapshot();
   const kept: LeaseRow[] = [];
   for (const row of leases) {
-    const state = await holderState(row.pid, row.port);
+    const state = await holderState(row.pid, row.port, row.id, snapshot ?? undefined);
     // A dead holder, or a pid that now belongs to another process, frees the lease.
     if (state === "holder" || state === "unknown") kept.push(row);
   }
@@ -512,7 +620,7 @@ export async function allocateLease(
     while (true) {
       const port = nextPort(live, skipped);
       if (port === null) return { error: await noFreePortMessage(live) };
-      const pid = await startHolder(port, profileEnv(profile, process.env));
+      const pid = await startHolder(port, id, profileEnv(profile, process.env));
       if (pid === null) {
         skipped.add(port);
         continue;
@@ -527,7 +635,7 @@ export async function allocateLease(
       };
       const written = await writeTable(sandboxes.path, [...live, row]);
       if (written) {
-        await stopHolder(pid, port);
+        await stopHolder(pid, port, id);
         return { error: written };
       }
       return toLease(row);
@@ -543,11 +651,34 @@ export async function releaseLease(repo: string, id: string): Promise<string | n
     const loaded = await readTable(sandboxes.path);
     if ("error" in loaded) return loaded.error;
     const own = loaded.find((row) => row.id === id);
-    if (own) await stopHolder(own.pid, own.port);
-    const kept = (await reclaimDead(loaded)).filter((row) => row.id !== id);
+    let unstopped = false;
+    if (own) {
+      await stopHolder(own.pid, own.port, own.id);
+      const after = await holderState(own.pid, own.port, own.id);
+      unstopped = after === "holder" || after === "unknown";
+    }
+    const reclaimed = await reclaimDead(loaded);
+    const kept = reclaimed.filter((row) => row.id !== id || unstopped);
     return writeTable(sandboxes.path, kept);
   });
   if (!locked) return null;
   if (typeof locked === "string") return locked;
   return locked.error;
+}
+
+/** @internal Exported for drift and holder-shape tests. */
+export const __leaseListenScriptForTests = LISTEN_SCRIPT;
+export const __leaseHolderMarkForTests = HOLDER_MARK;
+export const __leaseLockFreshMsForTests = LOCK_FRESH_MS;
+
+/** @internal Try to create the allocation lock file (for stale-lock unit tests). */
+export async function __tryCreateAllocationLockForTests(
+  lockPath: string,
+): Promise<"ok" | "held" | "error"> {
+  return createLock(lockPath);
+}
+
+/** @internal Holder argv matching (prefix-collision tests). */
+export function __looksLikeHolderForTests(command: string, port: number, leaseId: string): boolean {
+  return looksLikeHolder(command, port, leaseId);
 }

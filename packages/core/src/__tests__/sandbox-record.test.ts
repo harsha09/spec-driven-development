@@ -41,7 +41,21 @@ async function tempDir(prefix: string): Promise<string> {
 /** Every holder pid these tests started. Teardown must leave none of them running. */
 const seenHolders = new Set<number>();
 
+let psAvailable: boolean | null = null;
+
+async function psExists(): Promise<boolean> {
+  if (psAvailable !== null) return psAvailable;
+  try {
+    await exec("ps", ["-V"]);
+    psAvailable = true;
+  } catch {
+    psAvailable = false;
+  }
+  return psAvailable;
+}
+
 async function commandOfPid(pid: number): Promise<string> {
+  if (!(await psExists())) return "";
   try {
     const { stdout } = await exec("ps", ["-ww", "-o", "command=", "-p", String(pid)]);
     return stdout.trim();
@@ -75,7 +89,8 @@ async function stopLeaseHolders(root: string): Promise<void> {
     for (const row of parsed.leases ?? []) {
       if (!row.pid) continue;
       seenHolders.add(row.pid);
-      if (!(await commandOfPid(row.pid)).includes("exclusive: true }")) continue;
+      const cmd = await commandOfPid(row.pid);
+      if (!cmd.includes("sdd-holder:") || !cmd.includes("exclusive: true }")) continue;
       try {
         process.kill(row.pid, "SIGKILL");
       } catch {
@@ -112,11 +127,13 @@ function listenResult(port: number): Promise<"ok" | "busy"> {
 
 afterAll(async () => {
   // A run must not leave a port holder behind, so none of the holders started here may be alive.
-  const alive: number[] = [];
-  for (const pid of seenHolders) {
-    if (!(await waitUntilGone(pid))) alive.push(pid);
-  }
-  expect(alive, "port holders left running after the tests").toEqual([]);
+  const checks = await Promise.all(
+    [...seenHolders].map(async (pid) => ((await waitUntilGone(pid)) ? null : pid)),
+  );
+  expect(
+    checks.filter((pid): pid is number => pid !== null),
+    "port holders left running after the tests",
+  ).toEqual([]);
 });
 
 afterEach(async () => {
@@ -648,8 +665,12 @@ describe("sandbox record", { timeout: 30_000 }, () => {
       await writeFile(tablePath, `${JSON.stringify(table, null, 2)}\n`);
 
       expect((await openSandbox(root, nextId)).exitCode).toBe(0);
-      const next = await readRecord(root, nextId);
-      expect(next.port).toBe(first.port);
+      const after = JSON.parse(await readFile(tablePath, "utf8")) as {
+        leases: { id: string; port: number; pid: number }[];
+      };
+      expect(after.leases.some((row) => row.id === firstId)).toBe(false);
+      expect(after.leases.find((row) => row.id === nextId)?.port).toBe(first.port);
+      expect((await readRecord(root, nextId)).port).toBe(first.port);
       expect(isRunning(bystander.pid ?? 0), "the other process is left alone").toBe(true);
     } finally {
       bystander.kill("SIGKILL");
@@ -661,7 +682,16 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const id = await addChange(root, "Busy range");
     expect((await openSandbox(root, id)).exitCode).toBe(0);
     const record = await readRecord(root, id);
-    const message = await noFreePortMessage([]);
+    const message = await noFreePortMessage([
+      {
+        id,
+        port: record.port,
+        portEnd: record.port + 9,
+        buildSlot: 0,
+        buildDir: `.sdd/sandboxes/${id}/build`,
+        pid: record.leasePid,
+      },
+    ]);
     expect(message.startsWith("No free sandbox port.")).toBe(true);
     expect(message).toContain(`${record.leasePid} (port ${record.port})`);
     expect(message).toContain("kill <pid>");
