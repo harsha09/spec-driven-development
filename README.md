@@ -10,6 +10,8 @@ sdd keeps a short note in the project, so the reason for a change is a file you 
 |---|---|
 | **Start here** | [First change](docs/tutorials/first-change.md) — hotfix loop, about 10 minutes · [Simple feature](docs/guides/simple-feature.md) — spec → plan → tasks → implement → verify |
 | **Docs site** | https://harsha09.github.io/spec-driven-development/ |
+| **npm** | https://www.npmjs.com/package/@structured-vibe-coding/cli |
+| **Needs** | Node 20+ (24 recommended) · about 10 minutes for the first loop |
 
 ### How feature stages map to files
 
@@ -24,8 +26,6 @@ The `feature` workflow uses plain names in docs (`spec`, `plan`, …) that do no
 | Verify | `local_verify` | `local-test-plan.md` and `local-test-results.md` |
 
 Optional stages (`clarify_intent`, `brainstorm`, `clarify_design`, `clarify_tasks`) add clarify or brainstorm files when you need them; skip with `sdd skip <stage> -r "…"`.
-| **npm** | https://www.npmjs.com/package/@structured-vibe-coding/cli |
-| **Needs** | Node 20+ (24 recommended) · about 10 minutes for the first loop |
 
 This page matches CLI **0.25.0** (`sdd --version`). `npm view @structured-vibe-coding/cli version` prints the current npm release.
 

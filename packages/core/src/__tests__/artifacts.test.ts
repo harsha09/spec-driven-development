@@ -48,4 +48,13 @@ describe("newChangeArtifactExamples", () => {
     expect(hotfix?.lines.some((l) => /empty state/i.test(l))).toBe(true);
     expect(newChangeArtifactExamples("design.md")).toBeNull();
   });
+
+  it("labels end without a colon so CLI output has a single colon", () => {
+    for (const path of ["feature.md", "intent.md"] as const) {
+      const ex = newChangeArtifactExamples(path);
+      expect(ex).not.toBeNull();
+      expect(ex!.label).not.toMatch(/:$/);
+      expect(`${ex!.label}:`).not.toMatch(/::/);
+    }
+  });
 });

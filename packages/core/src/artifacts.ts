@@ -258,7 +258,7 @@ export function newChangeArtifactExamples(
   switch (artifactPath) {
     case "feature.md":
       return {
-        label: "Example feature.md body:",
+        label: "Example feature.md body",
         lines: [
           "Users need to download the current report as CSV for offline analysis.",
           "Success: export completes for large result sets without timeout.",
@@ -266,7 +266,7 @@ export function newChangeArtifactExamples(
       };
     case "intent.md":
       return {
-        label: "Example intent.md body:",
+        label: "Example intent.md body",
         lines: [
           "The list page throws when there are zero rows.",
           "Show an empty state instead of throwing.",

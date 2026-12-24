@@ -174,10 +174,10 @@ Stages:
 
 Next steps:
   1. Open changes/2026-11-08-simulated-empty-list-note/intent.md
-  2. Replace the template with real sentences (what’s wrong, what you’ll do, how you’ll know it worked)
+  2. Replace the template with real sentences for stage intent
   3. Run sdd next  (or sdd agent to draft with AI)
 
-Example intent/feature body:
+Example intent.md body:
   The list page throws when there are zero rows.
   Show an empty state instead of throwing.
   Success: open the page with no rows — empty state visible, no error.
