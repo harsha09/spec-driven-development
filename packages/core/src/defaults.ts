@@ -49,3 +49,7 @@ export function defaultPricesYamlPath(): string {
 export function defaultSearchYamlPath(): string {
   return join(defaultsRoot(), "search.yaml");
 }
+
+export function defaultPersonasDir(): string {
+  return join(defaultsRoot(), "personas");
+}

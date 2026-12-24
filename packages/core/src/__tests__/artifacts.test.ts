@@ -4,6 +4,7 @@ import {
   isSubstantiveArtifactContent,
   newChangeArtifactExamples,
   stripHtmlComments,
+  stripMustachePlaceholders,
 } from "../artifacts.js";
 
 describe("stripHtmlComments", () => {
@@ -20,6 +21,15 @@ describe("stripHtmlComments", () => {
   });
 });
 
+describe("stripMustachePlaceholders", () => {
+  it("removes closed placeholders and leaves unclosed {{ tails", () => {
+    expect(stripMustachePlaceholders("a{{x}}b")).toBe("ab");
+    expect(stripMustachePlaceholders("{{one}}{{two}}rest")).toBe("rest");
+    const manyOpens = `pre${"{{".repeat(500)}tail`;
+    expect(stripMustachePlaceholders(manyOpens)).toBe(manyOpens);
+  });
+});
+
 describe("isSubstantiveArtifactContent", () => {
   it("treats template hidden in html comments as non-substantive", () => {
     expect(isSubstantiveArtifactContent("<!-- todo -->\n# X\n\n- TBD\n")).toBe(false);
@@ -29,6 +39,13 @@ describe("isSubstantiveArtifactContent", () => {
     const prefix =
       "# Feature\n\nUsers need CSV export for filtered report rows with streaming for large sets.\n";
     const noise = "<!--".repeat(2_000);
+    expect(isSubstantiveArtifactContent(`${noise}\n${prefix}`)).toBe(true);
+  });
+
+  it("handles many repeated {{ without hanging", () => {
+    const prefix =
+      "# Feature\n\nUsers need CSV export for filtered report rows with streaming for large sets.\n";
+    const noise = "{{".repeat(2_000);
     expect(isSubstantiveArtifactContent(`${noise}\n${prefix}`)).toBe(true);
   });
 });
@@ -56,6 +73,21 @@ describe("incompleteArtifactReason", () => {
     );
     expect(msg).toMatch(/stage "intent", file intent\.md/);
     expect(msg).toMatch(/What is broken or missing/);
+  });
+
+  it("adds skip --optional hint only when requested", () => {
+    const stub = "# Feature\n\n-\n";
+    const withHint = incompleteArtifactReason(
+      { stageId: "intent", artifactPath: "feature.md" },
+      stub,
+      { showOptionalSkipHint: true },
+    );
+    expect(withHint).toMatch(/skip --optional/);
+    const without = incompleteArtifactReason(
+      { stageId: "intent", artifactPath: "feature.md" },
+      stub,
+    );
+    expect(without).not.toMatch(/skip --optional/);
   });
 
   it("uses verify hints for local test artifacts", () => {

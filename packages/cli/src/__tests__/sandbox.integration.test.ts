@@ -47,7 +47,8 @@ async function stopHolders(root: string): Promise<void> {
       const shown = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(row.pid)], {
         encoding: "utf8",
       });
-      if (!(shown.stdout ?? "").includes("exclusive: true }")) continue;
+      const cmd = shown.stdout ?? "";
+      if (!cmd.includes("sdd-holder:") || !cmd.includes("exclusive: true }")) continue;
       try {
         process.kill(row.pid, "SIGKILL");
       } catch {

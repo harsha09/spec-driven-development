@@ -80,7 +80,7 @@ The finished note starts with `# Design` and then these level-2 headings, in thi
 7. Race conditions. A table with columns `Race`, `Parties`, and `Outcome`. At least three rows. `Parties` names both sides with the word and. `Outcome` says who wins, what is rejected, or what stays unchanged.
 8. Risks and mitigations. A table with columns `Risk`, `Impact`, and `Mitigation`. At least three rows.
 9. Out of scope. At least three bullets.
-10. Acceptance. A table with columns `Scenario` and `Expected`. At least four rows. `Expected` is something a person can observe.
+10. Acceptance. A table with columns `Persona`, `Scenario`, and `Expected`. At least four rows. `Persona` names a synthetic id from `.sdd/personas/` or this change's `personas/`. `Expected` is something a person can observe.
 
 The skeleton with those headings is `skills/sdd-design-writer/assets/design.md`. It is not a finished design. The checker must fail it.
 

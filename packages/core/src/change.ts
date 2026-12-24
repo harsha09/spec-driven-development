@@ -40,8 +40,10 @@ import {
   activeStages,
   firstActiveStageId,
   getStage,
+  isStageSkipped,
   loadWorkflow,
   nextStageId,
+  pendingOptionalStageIds,
 } from "./workflow.js";
 
 // Re-export split modules so public API stays `from "./change.js"` / core index
@@ -74,7 +76,7 @@ export {
   isSubstantiveArtifactContent,
   newChangeArtifactExamples,
 } from "./artifacts.js";
-export type { IncompleteArtifactContext } from "./artifacts.js";
+export type { IncompleteArtifactContext, IncompleteArtifactOptions } from "./artifacts.js";
 
 export interface CreateChangeInput {
   projectRoot: string;
@@ -439,6 +441,78 @@ export async function skipStage(
 
   await saveChangeMeta(projectRoot, config, ctx.meta);
   return buildContext(projectRoot, config, changeId);
+}
+
+export interface SkipOptionalResult {
+  ctx: ChangeContext;
+  skippedStageIds: string[];
+}
+
+/**
+ * Skip every skippable optional stage (clarify / brainstorm) not already skipped.
+ * Records one audit entry per stage with the same reason.
+ */
+export async function skipOptionalStages(
+  projectRoot: string,
+  config: Config,
+  changeId: string,
+  reason: string,
+): Promise<SkipOptionalResult> {
+  if (!config.per_change.allow_skip) {
+    throw new Error("Skipping stages is disabled in .sdd/config.yaml (per_change.allow_skip).");
+  }
+  if (config.per_change.require_reason_on_skip && !reason.trim()) {
+    throw new Error("A reason is required to skip a stage.");
+  }
+
+  const ctx = await buildContext(projectRoot, config, changeId);
+  const stageIds = pendingOptionalStageIds(ctx.workflow, ctx.meta);
+  if (!stageIds.length) {
+    return { ctx, skippedStageIds: [] };
+  }
+
+  const skip_stages = new Set(ctx.meta.overrides.skip_stages ?? []);
+  const skipped = [...(ctx.meta.skipped ?? [])];
+  const at = nowIso();
+  for (const stageId of stageIds) {
+    skip_stages.add(stageId);
+    skipped.push({ stage: stageId, reason, at });
+  }
+  ctx.meta.overrides.skip_stages = [...skip_stages];
+  ctx.meta.skipped = skipped;
+
+  const fromStage = ctx.meta.stage;
+  if (isStageSkipped(ctx.meta, fromStage)) {
+    const next = nextStageId(ctx.workflow, ctx.meta);
+    if (next) {
+      const transitionAt = nowIso();
+      await transitionPhase(
+        projectRoot,
+        config,
+        changeId,
+        fromStage,
+        next,
+        transitionAt,
+        ctx.meta.updated ?? ctx.meta.created,
+      );
+      ctx.meta.stage = next;
+      const nextStage = getStage(ctx.workflow, ctx.meta, next);
+      if (nextStage) {
+        await materializeStageArtifacts(
+          projectRoot,
+          config,
+          changeId,
+          ctx.workflow,
+          ctx.meta,
+          nextStage,
+        );
+      }
+    }
+  }
+
+  await saveChangeMeta(projectRoot, config, ctx.meta);
+  const updated = await buildContext(projectRoot, config, changeId);
+  return { ctx: updated, skippedStageIds: stageIds };
 }
 
 export async function switchWorkflow(

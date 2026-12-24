@@ -4,10 +4,10 @@
 
 ## Cases
 
-| # | Scenario | Expected (local) |
-|---|----------|------------------|
-| 1 | | |
-| 2 | | |
+| # | Persona | Scenario | Expected (local) |
+|---|---------|----------|------------------|
+| 1 | alice | | |
+| 2 | bob | | |
 
 ## Explicitly not testing
 

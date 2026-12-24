@@ -103,6 +103,26 @@ export {
 } from "./backport.js";
 export type { BackportParityResult, BackportPlanningTask } from "./backport.js";
 export {
+  DEFAULT_FORBIDDEN_ENV_VAR,
+  DEFAULT_FORBIDDEN_LOCAL_FILE,
+  forbiddenEnvVarName,
+  forbiddenLocalPath,
+  loadForbiddenTermPatterns,
+  runForbiddenDataCheck,
+  scanTrackedFilesForForbiddenTerms,
+} from "./forbidden-data.js";
+export type { ForbiddenDataHit, ForbiddenDataResult } from "./forbidden-data.js";
+export {
+  PersonaRecordSchema,
+  collectPersonaReferencesFromMarkdown,
+  changePersonasDir,
+  parseMarkdownTables,
+  projectPersonasDir,
+  runPersonalDataGuard,
+  runPersonaCheck,
+} from "./personas.js";
+export type { PersonaCheckResult, PersonaRecord, PersonaValidationIssue } from "./personas.js";
+export {
   addDecision,
   checkDecisionReferences,
   extractDecisionRefs,

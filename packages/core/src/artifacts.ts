@@ -56,7 +56,7 @@ function isInstructionalLine(line: string): boolean {
   if (!text) return true;
   if (PLACEHOLDER_WORD.test(text)) return true;
   if (/^[-–—_.*\s]+$/.test(text)) return true;
-  if (/^\{\{[^}]+\}\}$/.test(text)) return true;
+  if (isWholeLineMustachePlaceholder(text)) return true;
   if (/^<[^>\n]+>$/.test(text)) return true;
   if (/^<!--/.test(text)) return true;
   if (/^[^:]{1,48}:\s*$/.test(text)) return true;
@@ -104,6 +104,38 @@ function isInstructionalLine(line: string): boolean {
 
 const HTML_COMMENT_OPEN = "<!--";
 const HTML_COMMENT_CLOSE = "-->";
+const MUSTACHE_OPEN = "{{";
+const MUSTACHE_CLOSE = "}}";
+
+/** True when the whole line is a single `{{ … }}` placeholder (linear scan). */
+function isWholeLineMustachePlaceholder(text: string): boolean {
+  if (!text.startsWith(MUSTACHE_OPEN)) return false;
+  const end = text.indexOf(MUSTACHE_CLOSE, MUSTACHE_OPEN.length);
+  if (end === -1) return false;
+  return end + MUSTACHE_CLOSE.length === text.length;
+}
+
+/** Remove closed `{{ … }}` spans in linear time (no regex on library input). */
+export function stripMustachePlaceholders(content: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf(MUSTACHE_OPEN, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    out += content.slice(cursor, start);
+    const closeSearch = start + MUSTACHE_OPEN.length;
+    const end = content.indexOf(MUSTACHE_CLOSE, closeSearch);
+    if (end === -1) {
+      out += content.slice(start);
+      break;
+    }
+    cursor = end + MUSTACHE_CLOSE.length;
+  }
+  return out;
+}
 
 /** Remove closed HTML comments in linear time (no regex on library input). */
 export function stripHtmlComments(content: string): string {
@@ -156,9 +188,9 @@ export function isSubstantiveArtifactContent(content: string): boolean {
   if (stripped.length < 48) return false;
 
   // Reject if almost only dashes/placeholders
-  const meaningful = stripped
+  const withoutPlaceholders = stripMustachePlaceholders(stripped);
+  const meaningful = withoutPlaceholders
     .replace(/[-–—_.\s|#*`]/g, "")
-    .replace(/\{\{[^}]*\}\}/g, "")
     .replace(/\b(TBD|TODO|N\/A|none|n\/a)\b/gi, "");
   return meaningful.length >= 32;
 }
@@ -231,6 +263,10 @@ export function headingsFilled(content: string, headings: string[]): boolean {
 export type IncompleteArtifactContext = {
   stageId: string;
   artifactPath: string;
+};
+
+export type IncompleteArtifactOptions = {
+  showOptionalSkipHint?: boolean;
 };
 
 function artifactHintBullets(stageId: string, artifactPath: string): string[] {
@@ -306,6 +342,7 @@ export function newChangeArtifactExamples(
 function formatIncompleteArtifactMessage(
   ctx: IncompleteArtifactContext,
   content: string | null,
+  options?: IncompleteArtifactOptions,
 ): string {
   const { stageId, artifactPath } = ctx;
   const loc = `stage "${stageId}", file ${artifactPath}`;
@@ -313,26 +350,30 @@ function formatIncompleteArtifactMessage(
     return `Missing required artifact (${loc})`;
   }
   const hints = artifactHintBullets(stageId, artifactPath).map((line) => `  - ${line}`);
-  return [
+  const lines = [
     `Required artifact still incomplete (looks like empty template/stub) — ${loc}`,
     ``,
     `Open ${artifactPath} and replace the template with a few real sentences, for example:`,
     ...hints,
     ``,
     `Then run: sdd next`,
-    `Optional stages only: sdd skip <stage> -r "not needed"`,
-  ].join("\n");
+  ];
+  if (options?.showOptionalSkipHint) {
+    lines.push(`Optional stages only: sdd skip --optional -r "not needed"`);
+  }
+  return lines.join("\n");
 }
 
 export function incompleteArtifactReason(
   ctx: IncompleteArtifactContext,
   content: string | null,
+  options?: IncompleteArtifactOptions,
 ): string | null {
   if (content == null) {
     return formatIncompleteArtifactMessage(ctx, null);
   }
   if (!isSubstantiveArtifactContent(content)) {
-    return formatIncompleteArtifactMessage(ctx, content);
+    return formatIncompleteArtifactMessage(ctx, content, options);
   }
   return null;
 }

@@ -92,6 +92,7 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd list` | Ids, titles, and status for open and archived changes | Find an id |
 | `sdd list --status completed` | Only changes in that status (`in_progress`, `completed`, `blocked`, `abandoned`) | Filter |
 | `sdd sync <change>` | Update recorded verification SHAs to local `git rev-parse HEAD` | After a new commit |
+| `sdd check` | Decision references, optional forbidden personal-data scan on git-tracked files (path and line only—never the matched literal), persona validation, and backport twin state for the active change (`-c` / `--change`) | Before push or merge |
 | `sdd metrics` | Find agent session logs for this project in each host's default location (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Grok `~/.grok/sessions/`), import only new usage, then print the change report. Matches logs to this repo by working directory and to a change by a recorded session or launch window, then by phase time. Running it twice gives the same totals. `--change <id>` limits it to one change; `--all` covers every change. When nothing is found it lists every place searched. Only usage fields (model, token counts, timestamps, session id) are read; prompt and response text is never read into storage. | Review token use |
 | `sdd metrics import <session-log>` | Import measured Claude Code or Codex JSONL, a Grok `usage.json`, or a Grok session directory into the active change; use `--change <id>` for another change | Review token use |
 | `sdd report` | Print active time, human wait, measured tokens, and cost for the active change. Use `--change <id>` to select one change. | After metrics exist |
@@ -101,7 +102,9 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd next --allow-unchecked` | Advance anyway, and print the open-task counts | Override |
 | `sdd next --strict` | Stop on open tasks even when `.sdd/config.yaml` sets `policy.task_checks: warn` | CI |
 | `sdd next --force` | Bypass checks | Emergency only |
-| `sdd skip <stage> -r "…"` | Skip a stage | Not needed |
+| `sdd skip <stage> -r "…"` | Skip one stage | Not needed |
+| `sdd skip --optional -r "…"` | Skip every optional clarify/brainstorm stage (one audit line each) | Small change |
+| `sdd new "…" --skip-optional` | Create a change and skip optional stages (optional `-r` for the reason) | Same as above at start |
 | `sdd use <workflow>` | Switch path mid-flight | Scope changed |
 | `sdd gate approve\|waive\|fail` | Approve / waive / fail a stage gate | Enterprise gates |
 | `sdd gate status` | List required merge gates against the current HEAD. Exits 1 unless each is a fresh pass | Before merge |

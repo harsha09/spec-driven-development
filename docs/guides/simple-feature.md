@@ -51,6 +51,8 @@ On a terminal, press Enter through `sdd setup`. It writes planner, architect, an
 
 ```bash
 sdd new "Add CSV export for reports" -w feature -y
+# or skip optional clarify/brainstorm stages at create:
+sdd new "Add CSV export for reports" -w feature -y --skip-optional -r "lean path"
 ```
 
 The title can also recommend a workflow if you omit `-w feature`.
@@ -62,10 +64,7 @@ The title can also recommend a workflow if you omit `-w feature`.
 Optional stages can be skipped while you are still on intent. That does not move the stage.
 
 ```bash
-sdd skip clarify_intent -r "clear enough"
-sdd skip brainstorm -r "one clear approach"
-sdd skip clarify_design -r "design is clear"
-sdd skip clarify_tasks -r "tasks are clear"
+sdd skip --optional -r "small change, optional stages not needed"
 
 # replace feature.md
 sdd next --no-agent
