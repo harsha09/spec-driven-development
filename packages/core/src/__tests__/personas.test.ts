@@ -64,20 +64,7 @@ describe("personas", () => {
   it("validates personas against a project schema when configured", async () => {
     const root = await project();
     const config = defaultConfig();
-    config.personas = { project_dir: "personas", schema_file: "personas.schema.json" };
-    await writeFile(
-      join(root, ".sdd/personas.schema.json"),
-      JSON.stringify({
-        type: "object",
-        required: ["id", "display_name", "role"],
-        properties: {
-          id: { type: "string" },
-          display_name: { type: "string" },
-          role: { type: "string" },
-        },
-      }),
-      "utf8",
-    );
+    config.personas = { project_dir: "personas", schema_file: "personas/personas.schema.json" };
     await writeFile(
       join(root, ".sdd/personas/alice.yaml"),
       stringifyYaml({ id: "alice", display_name: "Alice" }),
@@ -86,5 +73,14 @@ describe("personas", () => {
     const result = await runPersonaCheck(root, config);
     expect(result.ok).toBe(false);
     expect(result.stdout).toContain('missing required field "role"');
+  });
+
+  it("fails when personas.schema_file is set but the file is missing", async () => {
+    const root = await project();
+    const config = defaultConfig();
+    config.personas = { project_dir: "personas", schema_file: "personas/custom.schema.json" };
+    const result = await runPersonaCheck(root, config);
+    expect(result.ok).toBe(false);
+    expect(result.stdout).toContain("personas.schema_file not found");
   });
 });

@@ -4,7 +4,7 @@ Synthetic people or accounts for acceptance cases. Reference them by `id` in the
 
 Each file is one persona (`alice.yaml`, `bob.yaml`, …). The `id` field must match the file name without the extension.
 
-Optional validation: add `.sdd/personas.schema.json` and set `personas.schema_file` in `.sdd/config.yaml`.
+Optional validation: use the bundled `personas.schema.json` in this folder and set `personas.schema_file: personas/personas.schema.json` in `.sdd/config.yaml` (path relative to `.sdd/`).
 
 Per-change personas can live in `changes/<change-id>/personas/` and are merged with these project personas for checks.
 

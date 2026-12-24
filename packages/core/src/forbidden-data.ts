@@ -23,22 +23,40 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function parseForbiddenEnvTerms(envValue: string): string[] {
+  const terms: string[] = [];
+  for (const line of envValue.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    for (const part of trimmed.split(",")) {
+      const term = part.trim();
+      if (term) terms.push(term);
+    }
+  }
+  return terms;
+}
+
+function parseForbiddenFileTerms(fileContent: string): string[] {
+  const terms: string[] = [];
+  for (const line of fileContent.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    terms.push(trimmed);
+  }
+  return terms;
+}
+
 /** Load case-insensitive literal patterns from env (comma/newline) and an optional local file. */
 export function loadForbiddenTermPatterns(
   envValue: string | undefined,
   localFile: string | undefined,
 ): RegExp[] {
-  const sources: string[] = [];
-  if (envValue?.trim()) sources.push(envValue);
+  const terms: string[] = [];
+  if (envValue?.trim()) terms.push(...parseForbiddenEnvTerms(envValue));
   if (localFile && existsSync(localFile)) {
-    sources.push(readFileSync(localFile, "utf8"));
+    terms.push(...parseForbiddenFileTerms(readFileSync(localFile, "utf8")));
   }
-  return sources
-    .join("\n")
-    .split(/[\n,]/)
-    .map((term) => term.trim())
-    .filter((term) => term.length > 0 && !term.startsWith("#"))
-    .map((term) => new RegExp(escapeRegExp(term), "i"));
+  return terms.map((term) => new RegExp(escapeRegExp(term), "i"));
 }
 
 export function forbiddenLocalPath(

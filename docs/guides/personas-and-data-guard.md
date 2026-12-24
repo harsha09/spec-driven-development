@@ -12,14 +12,16 @@ Per-change personas can live in `changes/<change-id>/personas/`. `sdd check` mer
 
 ### Optional schema
 
-To enforce extra fields, add JSON Schema at `.sdd/personas.schema.json` (a copy of the bundled example is in the defaults) and set in `.sdd/config.yaml`:
+`sdd init` copies an example schema to `.sdd/personas/personas.schema.json`. To turn validation on, set in `.sdd/config.yaml`:
 
 ```yaml
 personas:
-  schema_file: personas.schema.json
+  schema_file: personas/personas.schema.json
 ```
 
-When `schema_file` is set, each persona file is validated against that schema in addition to the built-in `id` requirement.
+The path is relative to `.sdd/`. If `schema_file` is set and that file is missing or invalid JSON, `sdd check` fails with a clear message.
+
+When the schema file is present, each persona YAML file is validated against it in addition to the built-in `id` requirement.
 
 ### Acceptance tables
 
@@ -31,14 +33,14 @@ Templates include a **Persona** column:
 | `local-test-plan.md` | verify stage |
 | `design.md` | feature / enterprise workflows |
 
-Reference persona ids in that column. `sdd check` warns when a name is not defined under `.sdd/personas/` or the active change's `personas/`.
+Reference persona ids in that column. `sdd check` fails when a name is not defined under `.sdd/personas/` or the active change's `personas/`.
 
 ## Forbidden personal data
 
 Keep a list of strings that must never appear in committed files—real names, account ids, tokens from a customer case, and so on.
 
-1. Create `.sdd-forbidden-terms.local` at the repo root (already in `.gitignore`). One term per line. Lines starting with `#` are comments.
-2. Or set `SDD_FORBIDDEN_TERMS` (comma or newline separated) in your environment.
+1. Create `.sdd-forbidden-terms.local` at the **repository root** (one term per line; lines starting with `#` are comments). Add `.sdd-forbidden-terms.local` to your project's `.gitignore` so the list is never committed—this repository already ignores that filename.
+2. Or set `SDD_FORBIDDEN_TERMS` (comma-separated terms on non-comment lines; whole lines starting with `#` are ignored) in your environment.
 
 Configure paths in `.sdd/config.yaml`:
 
@@ -54,7 +56,7 @@ When no terms are configured, the guard is a no-op.
 ### What runs the guard
 
 - **`sdd check`** — scans **git-tracked** files for forbidden literals. On a match it prints `forbidden personal data: path/to/file:line` and **never** prints the matched value.
-- **Pre-commit** — this repository runs `pnpm check:forbidden-data` so the same scan runs before commit when terms are configured.
+- **Pre-commit** — in your own repo, run `sdd check` (or the forbidden-data portion) from a husky hook once SDD is initialized. **This** repository also runs `pnpm check:forbidden-data`, which reuses the same guard implementation for contributors who configure local terms.
 
 ### Off-repo real cases
 

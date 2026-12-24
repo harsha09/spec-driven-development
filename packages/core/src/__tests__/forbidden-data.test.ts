@@ -40,6 +40,23 @@ describe("forbidden data guard", () => {
     expect(patterns[1]!.test("foo")).toBe(true);
   });
 
+  it("ignores comma-separated words on env comment lines", () => {
+    const patterns = loadForbiddenTermPatterns("active\n# ghost, phantom", undefined);
+    expect(patterns).toHaveLength(1);
+    expect(patterns[0]!.test("active")).toBe(true);
+    expect(patterns.some((p) => p.test("phantom"))).toBe(false);
+  });
+
+  it("keeps commas inside a local file line as one term", async () => {
+    const path = join(tmpdir(), `forbidden-terms-${Date.now()}.local`);
+    await writeFile(path, "# do not ban: foo, bar\nAcme, Widget Inc.\n", "utf8");
+    const patterns = loadForbiddenTermPatterns(undefined, path);
+    expect(patterns).toHaveLength(1);
+    expect(patterns[0]!.test("say Acme, Widget Inc. here")).toBe(true);
+    expect(patterns[0]!.test("Acme only")).toBe(false);
+    await rm(path, { force: true });
+  });
+
   it("reports file and line without printing the forbidden value", async () => {
     const root = await gitRepo();
     const secret = "TOP_SECRET_MARKER_XYZ";

@@ -178,13 +178,18 @@ async function validatePersonaDirectory(
   const files = await listPersonaFiles(dir);
   const ids: string[] = [];
   const errors: string[] = [];
+  const schemaRel = config.personas?.schema_file?.trim();
   const schemaPath = personaSchemaPath(projectRoot, config);
   let projectSchema: JsonSchema | null = null;
-  if (schemaPath && (await pathExists(schemaPath))) {
-    try {
-      projectSchema = JSON.parse(await readText(schemaPath)) as JsonSchema;
-    } catch {
-      errors.push(`${config.personas?.schema_file}: invalid JSON schema`);
+  if (schemaRel) {
+    if (!schemaPath || !(await pathExists(schemaPath))) {
+      errors.push(`personas.schema_file not found: ${schemaRel} (expected at .sdd/${schemaRel})`);
+    } else {
+      try {
+        projectSchema = JSON.parse(await readText(schemaPath)) as JsonSchema;
+      } catch {
+        errors.push(`${schemaRel}: invalid JSON schema`);
+      }
     }
   }
   for (const file of files) {
