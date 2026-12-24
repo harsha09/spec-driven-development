@@ -155,11 +155,13 @@ export function setManifestFileRecord(
   opts: {
     sddVersion?: string;
     baseBody?: string;
+    /** Stock/shipped fingerprint stored in `hash` when disk content differs (customized). */
+    manifestHash?: string;
     reviewConflict?: boolean;
     clearReviewConflict?: boolean;
   } = {},
 ): GeneratedManifestFileRecord {
-  const hash = contentHash(body);
+  const hash = opts.manifestHash ?? contentHash(body);
   const baseBody = opts.baseBody ?? body;
   const prev = manifest.files[projectRelative];
   const record: GeneratedManifestFileRecord = {
@@ -173,6 +175,21 @@ export function setManifestFileRecord(
   } else if (prev?.reviewConflict) record.reviewConflict = true;
   manifest.files[projectRelative] = record;
   return record;
+}
+
+/** After merge/resolve: manifest `hash` tracks shipped stock; base snapshot matches upstream. */
+export function acknowledgeShippedGeneratedBase(
+  manifest: GeneratedManifest,
+  projectRelative: string,
+  shippedBody: string,
+  opts: { clearReviewConflict?: boolean } = {},
+): GeneratedManifestFileRecord {
+  const shippedHash = contentHash(shippedBody);
+  return setManifestFileRecord(manifest, projectRelative, shippedBody, {
+    manifestHash: shippedHash,
+    baseBody: shippedBody,
+    clearReviewConflict: opts.clearReviewConflict,
+  });
 }
 
 export function setManifestReviewConflict(

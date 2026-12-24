@@ -1741,9 +1741,10 @@ stages:
     const root = await mkdtemp(join(tmpdir(), "sdd-cli-templates-diff-bad-"));
     temps.push(root);
     expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
-    const out = runSdd(root, ["templates", "diff", "../outside"]);
+    const out = runSdd(root, ["templates", "diff", "intnt.md"]);
     expect(out.status).toBe(1);
-    expect(out.stderr).toMatch(/Tracked workflow/i);
+    expect(out.stderr + out.stdout).toMatch(/Unknown template path/i);
+    expect(out.stderr).toMatch(/Closest tracked paths|Did you mean/i);
   });
 
   it("templates diff path --json returns JSON when there are no upstream changes", async () => {

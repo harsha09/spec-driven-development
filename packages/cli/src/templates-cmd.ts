@@ -9,9 +9,9 @@ import { consola } from "consola";
 import pc from "picocolors";
 import { withProject } from "./project.js";
 
-function printTrackedPaths(paths: string[]): void {
-  if (paths.length === 0) return;
-  process.stderr.write("Tracked workflow, template, and role paths:\n");
+function printPathSuggestions(paths: string[] | undefined): void {
+  if (!paths?.length) return;
+  process.stderr.write(`Closest tracked paths:\n`);
   for (const path of paths) {
     process.stderr.write(`  ${path}\n`);
   }
@@ -93,7 +93,7 @@ const diff = defineCommand({
           return;
         }
         consola.error(pc.red(err.message));
-        if (err.trackedPaths) printTrackedPaths(err.trackedPaths);
+        if (err.code === "unknown_path") printPathSuggestions(err.trackedPaths);
         process.exitCode = 1;
       }
     });

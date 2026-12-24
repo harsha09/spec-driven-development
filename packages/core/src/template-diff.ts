@@ -63,6 +63,39 @@ function listTrackedManifestPaths(manifest: GeneratedManifest): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
+function levenshtein(a: string, b: string): number {
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () =>
+    Array<number>(b.length + 1).fill(0),
+  );
+  for (let i = 0; i <= a.length; i++) dp[i]![0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i]![j] = Math.min(dp[i - 1]![j]! + 1, dp[i]![j - 1]! + 1, dp[i - 1]![j - 1]! + cost);
+    }
+  }
+  return dp[a.length]![b.length]!;
+}
+
+/** Up to `limit` tracked paths closest to a misspelled filter (basename / path similarity). */
+export function closestTrackedTemplatePaths(tracked: string[], raw: string, limit = 5): string[] {
+  const q = raw.trim().toLowerCase();
+  if (!q) return [];
+  const scored = tracked.map((path) => {
+    const base = (path.split("/").pop() ?? path).toLowerCase();
+    let score = 0;
+    if (path.toLowerCase().includes(q)) score += 30;
+    if (base.includes(q)) score += 20;
+    score -= levenshtein(base, q);
+    return { path, score };
+  });
+  return scored
+    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+    .slice(0, limit)
+    .map((row) => row.path);
+}
+
 /** Resolve a CLI filter to a project-relative manifest path. */
 export async function resolveTemplateDiffFilter(
   projectRoot: string,
@@ -71,16 +104,9 @@ export async function resolveTemplateDiffFilter(
 ): Promise<string> {
   const input = raw.trim().replace(/^\.\//, "");
   if (!input || input.includes("..") || input.startsWith("/") || input.includes("\\")) {
-    const tracked =
-      manifest !== undefined
-        ? listTrackedManifestPaths(manifest)
-        : listTrackedManifestPaths(
-            await loadGeneratedManifest(join(sddRoot(projectRoot), ".generated.json")),
-          );
     throw new TemplateDiffPathError(
       "invalid_path",
       `Invalid template path "${raw}"; use a project-relative path under .sdd/workflows/, .sdd/templates/, or .sdd/roles/.`,
-      tracked,
     );
   }
 
@@ -102,7 +128,13 @@ export async function resolveTemplateDiffFilter(
     );
   }
 
-  throw new TemplateDiffPathError("unknown_path", `Unknown template path "${raw}".`, tracked);
+  const suggestions = closestTrackedTemplatePaths(tracked, input);
+  const hint = suggestions.length > 0 ? ` Did you mean: ${suggestions.join(", ")}?` : "";
+  throw new TemplateDiffPathError(
+    "unknown_path",
+    `Unknown template path "${raw}".${hint}`,
+    suggestions.length > 0 ? suggestions : undefined,
+  );
 }
 
 function kindForPath(projectRelative: string): GeneratedFileKind | null {

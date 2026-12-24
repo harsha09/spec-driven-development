@@ -4,6 +4,17 @@ import { consola } from "consola";
 import pc from "picocolors";
 import { withProject } from "./project.js";
 
+function upgradePositionalArgs(): string[] {
+  const index = process.argv.indexOf("upgrade");
+  if (index < 0) return [];
+  const extras: string[] = [];
+  for (const arg of process.argv.slice(index + 1)) {
+    if (arg.startsWith("-")) continue;
+    extras.push(arg);
+  }
+  return extras;
+}
+
 export const upgradeCmd = defineCommand({
   meta: {
     name: "upgrade",
@@ -25,18 +36,14 @@ export const upgradeCmd = defineCommand({
     "accept-local": {
       type: "boolean",
       description:
-        "With --review: keep your on-disk file and advance the manifest base (skip three-way merge)",
+        "With --review: on customized pending files, keep on-disk content and advance the manifest base",
       default: false,
-    },
-    _: {
-      type: "positional",
-      description: "Unexpected extra arguments are rejected",
-      required: false,
     },
   },
   async run({ args }) {
-    if (args._) {
-      consola.error(pc.red(`Unexpected argument: ${args._}`));
+    const extras = upgradePositionalArgs();
+    if (extras.length > 0) {
+      consola.error(pc.red(`Unexpected argument(s): ${extras.join(" ")}`));
       consola.log(pc.dim("Usage: sdd upgrade [--review] [--sidecar-new] [--accept-local]"));
       process.exitCode = 2;
       return;

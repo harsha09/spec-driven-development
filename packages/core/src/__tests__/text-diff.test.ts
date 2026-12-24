@@ -87,6 +87,42 @@ describe("threeWayMerge", () => {
     expect(merged).toContain("<<<<<<< local");
     expect(merged).toContain(">>>>>>> SDD upstream");
   });
+
+  it("conflicts on partially overlapping hunks [0,2) vs [1,3) without dropping edits", () => {
+    const base = "A\nB\nC\nD\n";
+    const local = "La\nLb\nC\nD\n";
+    const remote = "A\nRb\nRc\nD\n";
+    const b = splitLines(base);
+    expect(hunks(b, splitLines(local))).toEqual([{ aStart: 0, aEnd: 2, bStart: 0, bEnd: 2 }]);
+    expect(hunks(b, splitLines(remote))).toEqual([{ aStart: 1, aEnd: 3, bStart: 1, bEnd: 3 }]);
+
+    const { merged, conflict } = threeWayMerge(base, local, remote);
+    expect(conflict).toBe(true);
+    expect(merged).toContain("<<<<<<< local");
+    expect(merged).toContain("La");
+    expect(merged).toContain("Lb");
+    expect(merged).toContain("Rb");
+    expect(merged).toContain("Rc");
+    expect(merged).toContain(">>>>>>> SDD upstream");
+    expect(merged).not.toContain("undefined");
+  });
+
+  it("conflicts on partially overlapping hunks [0,2) vs [1,4) at EOF and terminates", () => {
+    const base = "A\nB\nC\nD\n";
+    const local = "La\nLb\nC\nD\n";
+    const remote = "A\nRb\nRc\nRd\n";
+    const b = splitLines(base);
+    expect(hunks(b, splitLines(local))).toEqual([{ aStart: 0, aEnd: 2, bStart: 0, bEnd: 2 }]);
+    expect(hunks(b, splitLines(remote))).toEqual([{ aStart: 1, aEnd: 4, bStart: 1, bEnd: 4 }]);
+
+    const { merged, conflict } = threeWayMerge(base, local, remote);
+    expect(conflict).toBe(true);
+    expect(merged).toContain("<<<<<<< local");
+    expect(merged).toContain("La");
+    expect(merged).toContain("Rd");
+    expect(merged).toContain(">>>>>>> SDD upstream");
+    expect(merged.split("\n").filter((line) => line === "undefined")).toHaveLength(0);
+  });
 });
 
 describe("formatUnifiedDiff", () => {

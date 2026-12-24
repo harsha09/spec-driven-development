@@ -10,6 +10,8 @@ import {
   initProject,
   loadGeneratedManifest,
   manifestBaseHash,
+  manifestFileHash,
+  reconcileOneGeneratedFile,
   resolveTemplateDiffFilter,
   saveGeneratedManifest,
   setManifestFileRecord,
@@ -134,7 +136,92 @@ describe("upgradeProject --review", () => {
     expect(body).not.toContain("old-base");
     expect(result.files.some((f) => f.path === relative && f.action === "merged")).toBe(true);
     const after = await loadGeneratedManifest(manifestPath);
-    expect(manifestBaseHash(after.files[relative])).toBe(contentHash(shipped));
+    const diskBody = await readFile(join(root, relative), "utf8");
+    const shippedHash = contentHash(shipped);
+    expect(manifestBaseHash(after.files[relative])).toBe(shippedHash);
+    expect(manifestFileHash(after.files[relative])).toBe(shippedHash);
+    expect(contentHash(diskBody)).not.toBe(shippedHash);
+    expect(diskBody).toContain("# footer");
+  });
+
+  it("does not clobber merged customizations on later upgrade, review, or init --force", async () => {
+    const root = await freshProject();
+    const relative = ".sdd/templates/intent.md";
+    const shipped = await readFile(join(defaultTemplatesDir(), "intent.md"), "utf8");
+    const shippedHash = contentHash(shipped);
+    const manifestPath = join(root, ".sdd/.generated.json");
+    const manifest = await loadGeneratedManifest(manifestPath);
+    const oldBase = `${shipped}\n<!-- old-base -->\n`;
+    setManifestFileRecord(manifest, relative, oldBase, { sddVersion: "0.24.0" });
+    await writeBaseSnapshot(root, relative, oldBase);
+    const local = `${oldBase}\n# team footer\n`;
+    await writeFile(join(root, relative), local);
+    manifest.files[relative] = {
+      hash: contentHash(oldBase),
+      baseHash: contentHash(oldBase),
+      sddVersion: "0.24.0",
+    };
+    await saveGeneratedManifest(manifestPath, manifest);
+
+    const merged = await upgradeProject({ projectRoot: root, review: true });
+    expect(merged.ok).toBe(true);
+    const keptBody = await readFile(join(root, relative), "utf8");
+    expect(keptBody).toContain("# team footer");
+
+    const afterMerge = await loadGeneratedManifest(manifestPath);
+    expect(manifestFileHash(afterMerge.files[relative])).toBe(shippedHash);
+    expect(contentHash(keptBody)).not.toBe(shippedHash);
+
+    const plain = await upgradeProject({ projectRoot: root });
+    expect(plain.refreshed).not.toContain(relative);
+    expect(await readFile(join(root, relative), "utf8")).toBe(keptBody);
+
+    const reviewAgain = await upgradeProject({ projectRoot: root, review: true });
+    expect(reviewAgain.refreshed).not.toContain(relative);
+    expect(await readFile(join(root, relative), "utf8")).toBe(keptBody);
+
+    await initProject({ projectRoot: root, agents: false, force: true });
+    expect(await readFile(join(root, relative), "utf8")).toBe(keptBody);
+
+    const v3Shipped = `${shipped}\n<!-- upstream-v3 -->\n`;
+    const manifestV3 = await loadGeneratedManifest(manifestPath);
+    const one = await reconcileOneGeneratedFile(root, relative, v3Shipped, manifestV3, true);
+    expect(one.kind).toBe("kept");
+    expect(await readFile(join(root, relative), "utf8")).toBe(keptBody);
+  });
+
+  it("keeps stock manifest hash after --accept-local on a customized pending file", async () => {
+    const root = await freshProject();
+    const relative = ".sdd/templates/intent.md";
+    const shipped = await readFile(join(defaultTemplatesDir(), "intent.md"), "utf8");
+    const shippedHash = contentHash(shipped);
+    const manifestPath = join(root, ".sdd/.generated.json");
+    const manifest = await loadGeneratedManifest(manifestPath);
+    const oldBase = `${shipped}\n<!-- base -->\n`;
+    setManifestFileRecord(manifest, relative, oldBase, { sddVersion: "0.24.0" });
+    await writeBaseSnapshot(root, relative, oldBase);
+    const local = `${oldBase}\n# local only\n`;
+    await writeFile(join(root, relative), local);
+    manifest.files[relative] = {
+      hash: contentHash(oldBase),
+      baseHash: contentHash(oldBase),
+      sddVersion: "0.24.0",
+    };
+    await saveGeneratedManifest(manifestPath, manifest);
+
+    const result = await upgradeProject({
+      projectRoot: root,
+      review: true,
+      acceptLocal: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.files.some((f) => f.path === relative && f.action === "accepted-local")).toBe(
+      true,
+    );
+    expect(result.files.some((f) => f.path === relative && f.action === "resolved")).toBe(false);
+    const after = await loadGeneratedManifest(manifestPath);
+    expect(manifestFileHash(after.files[relative])).toBe(shippedHash);
+    expect(await readFile(join(root, relative), "utf8")).toContain("# local only");
   });
 
   it("exits not-ok on conflict unless sidecar-new is used", async () => {
@@ -266,6 +353,56 @@ describe("upgradeProject --review", () => {
     const after = await loadGeneratedManifest(manifestPath);
     expect(manifestBaseHash(after.files[relative])).toBe(contentHash(shipped));
     expect(after.files[relative]?.reviewConflict).toBeUndefined();
+  });
+
+  it("does not auto-resolve while a sidecar .new remains from --sidecar-new", async () => {
+    const root = await freshProject();
+    const relative = ".sdd/templates/intent.md";
+    const shipped = await readFile(join(defaultTemplatesDir(), "intent.md"), "utf8");
+    const manifestPath = join(root, ".sdd/.generated.json");
+    const manifest = await loadGeneratedManifest(manifestPath);
+    const oldBase = shipped.replace("# Intent", "# Intent OLD");
+    setManifestFileRecord(manifest, relative, oldBase, { sddVersion: "0.24.0" });
+    await writeBaseSnapshot(root, relative, oldBase);
+    const local = shipped.replace("# Intent", "# Intent LOCAL");
+    await writeFile(join(root, relative), local);
+    manifest.files[relative] = {
+      hash: contentHash(oldBase),
+      baseHash: contentHash(oldBase),
+      sddVersion: "0.24.0",
+    };
+    await saveGeneratedManifest(manifestPath, manifest);
+    const baseHashBefore = manifestBaseHash(manifest.files[relative]);
+
+    const first = await upgradeProject({
+      projectRoot: root,
+      review: true,
+      sidecarNew: true,
+    });
+    expect(first.ok).toBe(false);
+    expect(first.files.some((f) => f.path === relative && f.action === "sidecar")).toBe(true);
+    expect(await readFile(join(root, `${relative}.new`), "utf8")).toContain("<<<<<<< local");
+
+    const secondSidecar = await upgradeProject({
+      projectRoot: root,
+      review: true,
+      sidecarNew: true,
+    });
+    expect(secondSidecar.ok).toBe(false);
+    expect(
+      secondSidecar.files.some((f) => f.path === relative && f.action === "sidecar-exists"),
+    ).toBe(true);
+    const afterSidecar = await loadGeneratedManifest(manifestPath);
+    expect(manifestBaseHash(afterSidecar.files[relative])).toBe(baseHashBefore);
+    expect(afterSidecar.files[relative]?.reviewConflict).toBeUndefined();
+
+    const plainReview = await upgradeProject({ projectRoot: root, review: true });
+    expect(plainReview.ok).toBe(false);
+    expect(
+      plainReview.files.some((f) => f.path === relative && f.action === "sidecar-exists"),
+    ).toBe(true);
+    const afterPlain = await loadGeneratedManifest(manifestPath);
+    expect(manifestBaseHash(afterPlain.files[relative])).toBe(baseHashBefore);
   });
 
   it("does not overwrite an existing .new sidecar", async () => {

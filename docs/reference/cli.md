@@ -292,7 +292,7 @@ A prompt that contains `changed and open together must list every gap cite` (or 
 
 `sdd upgrade` refreshes workflow, template, and role files whose bytes still match the hash recorded in `.sdd/.generated.json`. Customized files are left on disk. When nothing needed updating, the command prints that templates are up to date and how many customized files were kept.
 
-`sdd templates diff` lists upstream changes between the **recorded base** (the SDD version in the manifest) and the templates shipped with the CLI you are running. For a customized file it also shows your local edits from that base. Pass an optional path filter (for example `.sdd/templates/intent.md` or `intent.md` when only one tracked file matches). Invalid, misspelled, or `../` traversal paths exit non-zero and list tracked paths on stderr (`--json` returns `{ error, message, trackedPaths }`).
+`sdd templates diff` lists upstream changes between the **recorded base** (the SDD version in the manifest) and the templates shipped with the CLI you are running. For a customized file it also shows your local edits from that base. Pass an optional path filter (for example `.sdd/templates/intent.md` or `intent.md` when only one tracked file matches). Invalid, misspelled, or `../` traversal paths exit non-zero with a concise error and up to five close matches (`--json` returns `{ error, message, trackedPaths }`).
 
 `sdd upgrade --review` runs after the stock refresh. It three-way-merges upstream changes into files you edited. Non-conflicting merges update the file and manifest. Conflicts leave `<<<<<<<` / `=======` / `>>>>>>>` markers in the file, exit non-zero, and set `reviewConflict` in the manifest so a later run can tell you resolved the file by hand:
 
@@ -300,9 +300,11 @@ A prompt that contains `changed and open together must list every gap cite` (or 
 2. Run `sdd upgrade --review` again. SDD skips files that still contain markers; when markers are gone it advances `baseHash` to the shipped body without re-merging.
 3. Or run `sdd upgrade --review --accept-local` on a pending file to keep your current text and advance the base without a merge.
 
-`--sidecar-new` requires `--review`. On a conflict it writes the merged body to `<path>.new` and leaves `<path>` unchanged. An existing `<path>.new` is never overwritten; delete or rename it after you compare, or apply it and remove it before re-running.
+`--sidecar-new` requires `--review`. On a conflict it writes the merged body to `<path>.new` and leaves `<path>` unchanged. An existing `<path>.new` is never overwritten; compare it to your file, apply the changes you want, then **delete** `<path>.new` before re-running upgrade.
 
-When the base snapshot under `.sdd/.generated-bases/` is missing or does not match the recorded `baseHash`, SDD does not guess a merge base. `sdd templates diff` shows a local→shipped fallback diff; `sdd upgrade --review` writes shipped content to `<path>.new`, leaves your file unchanged, and does not advance `baseHash` until you resolve it.
+When the base snapshot under `.sdd/.generated-bases/` is missing or does not match the recorded `baseHash`, SDD does not guess a merge base. `sdd templates diff` shows a local→shipped fallback diff; `sdd upgrade --review` writes shipped content to `<path>.new` (with a `wrote …` message), leaves your file unchanged, and does not advance `baseHash` until you resolve it. `.generated-bases/` is machine-local (gitignored by `sdd init`); it caches base bodies for offline three-way merge.
+
+After a successful `--review` merge, resolve, or `--accept-local`, `.generated.json` keeps `hash` at the **shipped stock** fingerprint (not your edited bytes) so later `sdd upgrade`, `sdd upgrade --review`, and `sdd init --force` still treat the file as customized and run a three-way merge instead of silently refreshing it.
 
 A v1 manifest (only per-file content hashes) is upgraded to v2 on the next init or reconcile: each entry gains `baseHash` and `sddVersion`, and base snapshots are written when stock files refresh.
 
