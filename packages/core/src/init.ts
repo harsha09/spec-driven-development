@@ -359,6 +359,7 @@ const SDD_IGNORE_LINES = [
   "models/",
   "role-runs/",
   "sandboxes/",
+  ".generated-bases/",
 ];
 
 /** Append missing required ignore lines. Does not rewrite config, memory, or workflows. */

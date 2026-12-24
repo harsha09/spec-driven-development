@@ -1707,6 +1707,17 @@ stages:
     );
   });
 
+  it("templates diff and upgrade report no upstream drift on a fresh init", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-templates-diff-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const diff = runSdd(root, ["templates", "diff"]);
+    expect(diff.status).toBe(0);
+    expect(diff.stdout).toContain("No upstream template changes");
+    const upgrade = runSdd(root, ["upgrade"]);
+    expect(upgrade.status).toBe(0);
+  });
+
   it("names --label when a role is created without one", async () => {
     const root = await mkdtemp(join(tmpdir(), "sdd-cli-role-label-"));
     temps.push(root);

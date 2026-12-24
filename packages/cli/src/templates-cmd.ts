@@ -1,4 +1,8 @@
-import { collectTemplateStatus } from "@structured-vibe-coding/core";
+import {
+  collectTemplateDiffs,
+  collectTemplateStatus,
+  formatTemplateDiffReport,
+} from "@structured-vibe-coding/core";
 import { defineCommand } from "citty";
 import { consola } from "consola";
 import pc from "picocolors";
@@ -34,10 +38,45 @@ const status = defineCommand({
   },
 });
 
+const diff = defineCommand({
+  meta: {
+    name: "diff",
+    description:
+      "Show upstream SDD changes since the recorded base, alongside local edits when customized",
+  },
+  args: {
+    path: {
+      type: "positional",
+      description: "Optional project-relative path (e.g. .sdd/templates/intent.md)",
+      required: false,
+    },
+    json: {
+      type: "boolean",
+      description: "Print machine-readable JSON",
+      default: false,
+    },
+  },
+  async run({ args }) {
+    await withProject(async ({ root }) => {
+      const filter = args.path?.trim() || undefined;
+      const report = await collectTemplateDiffs(root, filter);
+      if (filter && report.files.length === 0) {
+        consola.log(pc.dim("No upstream changes for that path since the recorded base."));
+        return;
+      }
+      if (args.json) {
+        process.stdout.write(`${JSON.stringify(report)}\n`);
+        return;
+      }
+      process.stdout.write(formatTemplateDiffReport(report));
+    });
+  },
+});
+
 export const templatesCmd = defineCommand({
   meta: {
     name: "templates",
     description: "Inspect shipped workflow, template, and role files against the manifest",
   },
-  subCommands: { status },
+  subCommands: { status, diff },
 });

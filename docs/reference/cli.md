@@ -80,6 +80,10 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd go --answer "..."` | Give the answer the current role is waiting for | When a role asks |
 | `sdd init` | Create sdd files + one AI setup | Once per app |
 | `sdd init --force` | Merge current defaults into supported config; refresh only unchanged SDD-generated workflows/templates and agent files. A file with no manifest hash is recorded as generated when it matches the bundled file | Upgrades |
+| `sdd upgrade` | Refresh workflows and templates that still match the manifest; append missing `.sdd/.gitignore` lines | Upgrades |
+| `sdd upgrade --review` | Same as `sdd upgrade`, and three-way-merge upstream changes into customized files (conflicts exit non-zero or write `<file>.new` with `--sidecar-new`) | Upgrades |
+| `sdd templates diff [path]` | Show upstream changes since the recorded base (SDD version labels), plus local edits when customized | Inspection |
+| `sdd templates status [--json]` | Classify workflows, templates, and roles as stock, customized, stock-but-outdated, or unknown | Inspection |
 | `sdd new "title"` | Start a change pack from a free-form title | Everyday work |
 | `sdd new … -w <pack>` | Choose path (hotfix, feature, …) | You know the path |
 | `sdd new … -y` | Skip confirm prompts | Scripts / CI |

@@ -4,6 +4,8 @@ import { join } from "pathe";
 import "./zod-v3-messages.js";
 import { z } from "zod";
 import { listDirs, listFiles, pathExists, readText, writeText } from "./fs.js";
+import { sddRoot } from "./paths.js";
+import { SDD_CORE_VERSION } from "./version.js";
 
 /**
  * Markers for files sdd generates outside its own state (AGENTS.md, host agent
@@ -64,12 +66,102 @@ export interface KeptFile {
   reason: KeptReason;
 }
 
-const GeneratedManifestSchema = z.strictObject({
-  version: z.literal(1),
-  files: z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/)),
+const HASH = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const GeneratedManifestFileRecordSchema = z.strictObject({
+  hash: HASH,
+  baseHash: HASH,
+  sddVersion: z.string().min(1),
 });
 
-export type GeneratedManifest = z.infer<typeof GeneratedManifestSchema>;
+export type GeneratedManifestFileRecord = z.infer<typeof GeneratedManifestFileRecordSchema>;
+
+const GeneratedManifestSchemaV2 = z.strictObject({
+  version: z.literal(2),
+  files: z.record(z.string(), GeneratedManifestFileRecordSchema),
+});
+
+const GeneratedManifestSchemaV1 = z.strictObject({
+  version: z.literal(1),
+  files: z.record(z.string(), HASH),
+});
+
+export type GeneratedManifest = z.infer<typeof GeneratedManifestSchemaV2>;
+
+export function manifestFileHash(
+  entry: GeneratedManifestFileRecord | undefined,
+): string | undefined {
+  return entry?.hash;
+}
+
+export function manifestBaseHash(
+  entry: GeneratedManifestFileRecord | undefined,
+): string | undefined {
+  return entry?.baseHash;
+}
+
+function normalizeLoadedManifest(raw: unknown): GeneratedManifest {
+  const v2 = GeneratedManifestSchemaV2.safeParse(raw);
+  if (v2.success) return v2.data;
+  const v1 = GeneratedManifestSchemaV1.safeParse(raw);
+  if (v1.success) {
+    const files: Record<string, GeneratedManifestFileRecord> = {};
+    for (const [path, hash] of Object.entries(v1.data.files)) {
+      files[path] = { hash, baseHash: hash, sddVersion: "unknown" };
+    }
+    return { version: 2, files };
+  }
+  throw GeneratedManifestSchemaV2.parse(raw);
+}
+
+export function generatedBasesDir(projectRoot: string): string {
+  return join(sddRoot(projectRoot), ".generated-bases");
+}
+
+function baseDiskRelative(projectRelative: string): string {
+  return projectRelative.startsWith(".sdd/")
+    ? projectRelative.slice(".sdd/".length)
+    : projectRelative;
+}
+
+export async function writeBaseSnapshot(
+  projectRoot: string,
+  projectRelative: string,
+  body: string,
+): Promise<void> {
+  const path = join(generatedBasesDir(projectRoot), baseDiskRelative(projectRelative));
+  await writeText(path, body);
+}
+
+export async function readBaseSnapshot(
+  projectRoot: string,
+  projectRelative: string,
+): Promise<string | null> {
+  const path = join(generatedBasesDir(projectRoot), baseDiskRelative(projectRelative));
+  if (!(await pathExists(path))) return null;
+  try {
+    return await readText(path);
+  } catch {
+    return null;
+  }
+}
+
+export function setManifestFileRecord(
+  manifest: GeneratedManifest,
+  projectRelative: string,
+  body: string,
+  opts: { sddVersion?: string; baseBody?: string } = {},
+): GeneratedManifestFileRecord {
+  const hash = contentHash(body);
+  const baseBody = opts.baseBody ?? body;
+  const record: GeneratedManifestFileRecord = {
+    hash,
+    baseHash: contentHash(baseBody),
+    sddVersion: opts.sddVersion ?? SDD_CORE_VERSION,
+  };
+  manifest.files[projectRelative] = record;
+  return record;
+}
 
 export interface ReconcileGeneratedResult {
   created: string[];
@@ -83,14 +175,14 @@ export async function loadGeneratedManifest(path: string): Promise<GeneratedMani
   try {
     st = await lstat(path);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, files: {} };
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, files: {} };
     throw err;
   }
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new Error(`Cannot trust generated file manifest at ${path}; no files were changed.`);
   }
   try {
-    return GeneratedManifestSchema.parse(JSON.parse(await readText(path)));
+    return normalizeLoadedManifest(JSON.parse(await readText(path)));
   } catch (err) {
     throw new Error(
       `Invalid generated file manifest at ${path}: ${err instanceof Error ? err.message : String(err)}. No files were changed.`,
@@ -113,8 +205,10 @@ export async function recordManifestFiles(
   let changed = false;
   for (const { path, content } of records) {
     const hash = contentHash(content);
-    if (manifest.files[path] !== hash) {
-      manifest.files[path] = hash;
+    const prev = manifest.files[path]?.hash;
+    if (prev !== hash) {
+      setManifestFileRecord(manifest, path, content);
+      await writeBaseSnapshot(projectRoot, path, content);
       changed = true;
     }
   }
@@ -125,11 +219,11 @@ export async function saveGeneratedManifest(
   path: string,
   manifest: GeneratedManifest,
 ): Promise<void> {
-  const validated = GeneratedManifestSchema.parse(manifest);
+  const validated = GeneratedManifestSchemaV2.parse(manifest);
   const files = Object.fromEntries(
     Object.entries(validated.files).sort(([a], [b]) => a.localeCompare(b)),
   );
-  await writeText(path, `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
+  await writeText(path, `${JSON.stringify({ version: 2, files }, null, 2)}\n`);
 }
 
 async function defaultFiles(sourceDir: string, relativeDir = ""): Promise<string[]> {
@@ -189,7 +283,8 @@ export async function reconcileGeneratedTree(
     const generatedHash = contentHash(generated);
     if (!(await pathExists(destPath))) {
       await writeText(destPath, generated);
-      manifest.files[projectRelative] = generatedHash;
+      setManifestFileRecord(manifest, projectRelative, generated);
+      await writeBaseSnapshot(projectRoot, projectRelative, generated);
       created.push(projectRelative);
       changed = true;
       continue;
@@ -209,7 +304,7 @@ export async function reconcileGeneratedTree(
     }
 
     const currentHash = contentHash(current);
-    let previousHash = manifest.files[projectRelative];
+    let previousHash = manifestFileHash(manifest.files[projectRelative]);
     if (!previousHash) {
       // No recorded hash. A byte-for-byte match (line endings aside) is the
       // bundled file, so record it. A later --force can then refresh it.
@@ -218,7 +313,8 @@ export async function reconcileGeneratedTree(
         kept.push({ path: projectRelative, reason: "not-generated" });
         continue;
       }
-      manifest.files[projectRelative] = generatedHash;
+      setManifestFileRecord(manifest, projectRelative, generated);
+      await writeBaseSnapshot(projectRoot, projectRelative, generated);
       previousHash = generatedHash;
     }
     if (currentHash !== previousHash) {
@@ -227,7 +323,8 @@ export async function reconcileGeneratedTree(
     }
     if (force && current !== generated) {
       await writeText(destPath, generated);
-      manifest.files[projectRelative] = generatedHash;
+      setManifestFileRecord(manifest, projectRelative, generated);
+      await writeBaseSnapshot(projectRoot, projectRelative, generated);
       refreshed.push(projectRelative);
       changed = true;
     }
