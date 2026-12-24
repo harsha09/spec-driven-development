@@ -17,7 +17,7 @@ GitHub Actions pipelines for continuous integration and **manual-only npm releas
 
 ## Local pre-commit (husky)
 
-After `pnpm install`, a **pre-commit** hook runs `pnpm typecheck` so unused imports / TS errors fail before push (same gate as CI typecheck). Config lives in repo root `.husky/pre-commit`. Skip once with `git commit --no-verify` or `HUSKY=0`.
+After `pnpm install`, a **pre-commit** hook runs `pnpm typecheck`, `pnpm lint`, and `pnpm check:forbidden-data` (the personal-data guard when `.sdd-forbidden-terms.local` or `SDD_FORBIDDEN_TERMS` is set). Config lives in repo root `.husky/pre-commit`. Skip once with `git commit --no-verify` or `HUSKY=0`.
 
 ## Workflows
 

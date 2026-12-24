@@ -6,6 +6,7 @@ import { defaultConfig, loadConfig, mergeConfigDefaults, saveConfig } from "./co
 import {
   defaultMcpYamlPath,
   defaultMemoryDir,
+  defaultPersonasDir,
   defaultPricesYamlPath,
   defaultSearchYamlPath,
   defaultTemplatesDir,
@@ -153,6 +154,15 @@ export async function initProject(opts: InitOptions): Promise<InitResult> {
   }
   await saveGeneratedManifest(manifestPath, manifest);
   if (!manifestExisted) created.push(manifestPath);
+
+  const personasDest = join(root, "personas");
+  const personasSrc = defaultPersonasDir();
+  if (await pathExists(personasSrc)) {
+    await copyDirSkipExisting(personasSrc, personasDest);
+    created.push(personasDest);
+  } else {
+    await ensureDir(personasDest);
+  }
 
   // external MCP sources config (sdd as client — org libs, AST engines, …)
   const mcpSrc = defaultMcpYamlPath();

@@ -1,3 +1,4 @@
 # Match CI gates. Skip: HUSKY=0 git commit  or  git commit --no-verify
 pnpm typecheck
 pnpm lint
+pnpm check:forbidden-data

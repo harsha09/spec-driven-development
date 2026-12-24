@@ -28,6 +28,15 @@ async function freshProject() {
   return root;
 }
 
+describe("personas scaffold (#160)", () => {
+  it("copies generic persona examples under .sdd/personas", async () => {
+    const root = await freshProject();
+    const alice = await readFile(join(root, ".sdd/personas/alice.yaml"), "utf8");
+    expect(alice).toContain("id: alice");
+    expect(alice).not.toMatch(/customer|client/i);
+  });
+});
+
 describe("per-machine gitignore (#11)", () => {
   it("writes ignore files on fresh init and line-merges them on --force", async () => {
     const root = await freshProject();

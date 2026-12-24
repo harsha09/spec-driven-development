@@ -370,12 +370,18 @@ export function checkDesign(markdown) {
     if (item.length < 20) errors.push(`Out of scope bullet ${index + 1} is shorter than 20 characters.`);
   });
 
-  const acceptance = tableWith(parseTables(sections.get("Acceptance") ?? ""), ["Scenario", "Expected"]);
-  if (!acceptance) errors.push("Acceptance needs a table with columns Scenario and Expected.");
-  else if (acceptance.rows.length < 4) errors.push("Acceptance needs at least four rows.");
+  const acceptance = tableWith(parseTables(sections.get("Acceptance") ?? ""), [
+    "Persona",
+    "Scenario",
+    "Expected",
+  ]);
+  if (!acceptance) {
+    errors.push("Acceptance needs a table with columns Persona, Scenario, and Expected.");
+  } else if (acceptance.rows.length < 4) errors.push("Acceptance needs at least four rows.");
   else {
     acceptance.rows.forEach((row, index) => {
       checkCells(errors, `Acceptance row ${index + 1}`, row, acceptance, [
+        { name: "Persona", min: 2 },
         { name: "Scenario", min: 12 },
         { name: "Expected", min: 20 },
       ]);
