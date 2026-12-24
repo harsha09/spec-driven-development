@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +54,8 @@ describe("docs/examples", () => {
   });
 
   it("runs the documented sdd role run command with the example model", async () => {
+    await access(sddBin);
+    const modelScript = join(examples, "role-model.mjs");
     const root = await realpath(await mkdtemp(join(tmpdir(), "sdd-docs-example-")));
     temps.push(root);
     expect(sdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
@@ -91,7 +93,7 @@ describe("docs/examples", () => {
         "--task",
         "Write the page",
       ],
-      { SDD_ROLE_MODEL: `node ${join(examples, "role-model.mjs")}` },
+      { SDD_ROLE_MODEL: `${process.execPath} "${modelScript}"` },
     );
     expect(ran.status, ran.stdout + ran.stderr).toBe(0);
     expect(ran.stdout).toContain("Draft from the local example.");
