@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { formatUnifiedDiff, threeWayMerge } from "../text-diff.js";
+import {
+  formatUnifiedDiff,
+  hasMergeConflictMarkers,
+  hunks,
+  splitLines,
+  threeWayMerge,
+} from "../text-diff.js";
+
+describe("hunks", () => {
+  it("anchors non-overlapping single-line edits on distinct base indices", () => {
+    const b = splitLines("line1\nline2\nline3\n");
+    expect(hunks(b, splitLines("line1\nL2\nline3\n"))).toEqual([
+      { aStart: 1, aEnd: 2, bStart: 1, bEnd: 2 },
+    ]);
+    expect(hunks(b, splitLines("line1\nline2\nR3\n"))).toEqual([
+      { aStart: 2, aEnd: 3, bStart: 2, bEnd: 3 },
+    ]);
+    expect(hunks(splitLines("mid\n"), splitLines("top\nmid\n"))).toEqual([
+      { aStart: 0, aEnd: 0, bStart: 0, bEnd: 1 },
+    ]);
+  });
+});
 
 describe("threeWayMerge", () => {
   it("takes upstream when local matches base", () => {
@@ -20,7 +41,7 @@ describe("threeWayMerge", () => {
     expect(merged).toBe(local);
   });
 
-  it("combines non-overlapping edits", () => {
+  it("combines non-overlapping edits on different base lines", () => {
     const base = "line1\nline2\nline3\n";
     const local = "line1\nL2\nline3\n";
     const remote = "line1\nline2\nR3\n";
@@ -29,7 +50,35 @@ describe("threeWayMerge", () => {
     expect(merged).toBe("line1\nL2\nR3\n");
   });
 
-  it("marks conflicts when both sides edit the same line", () => {
+  it("combines non-overlapping insertion and end insertion", () => {
+    const base = "mid\n";
+    const local = "top\nmid\n";
+    const remote = "mid\nbottom\n";
+    const { merged, conflict } = threeWayMerge(base, local, remote);
+    expect(conflict).toBe(false);
+    expect(merged).toBe("top\nmid\nbottom\n");
+  });
+
+  it("applies a local-only deletion without dropping sibling lines", () => {
+    const base = "keep\nremove\nstay\n";
+    const local = "keep\nstay\n";
+    const remote = "keep\nremove\nstay\nmore\n";
+    const { merged, conflict } = threeWayMerge(base, local, remote);
+    expect(conflict).toBe(false);
+    expect(merged).toBe("keep\nstay\nmore\n");
+  });
+
+  it("produces unequal-length output without undefined lines", () => {
+    const base = "a\nb\n";
+    const local = "a\nb\nc\nd\n";
+    const remote = "a\nx\n";
+    const { merged, conflict } = threeWayMerge(base, local, remote);
+    expect(merged).not.toContain("undefined");
+    expect(merged.split("\n").filter((line) => line === "undefined")).toHaveLength(0);
+    expect(conflict || merged.includes("<<<<<<< local") || merged.includes("x")).toBe(true);
+  });
+
+  it("marks conflicts when both sides edit the same base range", () => {
     const base = "a\nb\nc\n";
     const local = "a\nlocal\nc\n";
     const remote = "a\nremote\nc\n";
@@ -58,5 +107,12 @@ describe("formatUnifiedDiff", () => {
     expect(diff).toContain("shipped (SDD 0.25.0)");
     expect(diff).toContain("+two");
     expect(diff).toContain("-one");
+  });
+});
+
+describe("hasMergeConflictMarkers", () => {
+  it("detects unresolved three-way markers", () => {
+    expect(hasMergeConflictMarkers("ok\n")).toBe(false);
+    expect(hasMergeConflictMarkers("<<<<<<< local\nx\n=======\ny\n>>>>>>> upstream\n")).toBe(true);
   });
 });

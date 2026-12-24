@@ -22,14 +22,56 @@ export const upgradeCmd = defineCommand({
       description: "On merge conflicts, write <file>.new instead of editing the file in place",
       default: false,
     },
+    "accept-local": {
+      type: "boolean",
+      description:
+        "With --review: keep your on-disk file and advance the manifest base (skip three-way merge)",
+      default: false,
+    },
+    _: {
+      type: "positional",
+      description: "Unexpected extra arguments are rejected",
+      required: false,
+    },
   },
   async run({ args }) {
+    if (args._) {
+      consola.error(pc.red(`Unexpected argument: ${args._}`));
+      consola.log(pc.dim("Usage: sdd upgrade [--review] [--sidecar-new] [--accept-local]"));
+      process.exitCode = 2;
+      return;
+    }
+
     await withProject(async ({ root }) => {
+      const review = args.review === true;
+      const sidecarNew = args["sidecar-new"] === true;
+      const acceptLocal = args["accept-local"] === true;
+
+      if (sidecarNew && !review) {
+        consola.error(
+          pc.red(
+            "`--sidecar-new` requires `--review` (writes `<file>.new` only during review merges).",
+          ),
+        );
+        process.exitCode = 2;
+        return;
+      }
+      if (acceptLocal && !review) {
+        consola.error(pc.red("`--accept-local` requires `--review`."));
+        process.exitCode = 2;
+        return;
+      }
+
       const result = await upgradeProject({
         projectRoot: root,
-        review: args.review === true,
-        sidecarNew: args["sidecar-new"] === true,
+        review,
+        sidecarNew,
+        acceptLocal,
       });
+
+      const reviewTouched = new Set(result.files.map((f) => f.path));
+      const skipKeptLog = new Set([...result.refreshed, ...reviewTouched]);
+
       for (const path of result.refreshed) {
         consola.success(`${pc.cyan(path)} refreshed`);
       }
@@ -38,17 +80,40 @@ export const upgradeCmd = defineCommand({
           consola.success(`${pc.cyan(file.path)} merged with upstream`);
         } else if (file.action === "updated") {
           consola.success(`${pc.cyan(file.path)} updated`);
+        } else if (file.action === "resolved") {
+          consola.success(`${pc.cyan(file.path)} conflict resolved (manifest updated)`);
+        } else if (file.action === "accepted-local") {
+          consola.success(`${pc.cyan(file.path)} kept local version (manifest updated)`);
         } else if (file.action === "conflict") {
           consola.warn(`${pc.yellow(file.path)} has merge conflicts (markers left in file)`);
+        } else if (file.action === "still-conflicted") {
+          consola.warn(
+            `${pc.yellow(file.path)} still has conflict markers — edit the file, then re-run \`sdd upgrade --review\``,
+          );
         } else if (file.action === "sidecar") {
           consola.warn(
             `${pc.yellow(file.path)} conflict — merged body written to ${pc.cyan(file.detail ?? `${file.path}.new`)}`,
           );
+        } else if (file.action === "sidecar-exists") {
+          consola.warn(
+            `${pc.yellow(file.path)} ${pc.dim(file.detail ?? "sidecar .new already exists")}`,
+          );
+        } else if (file.action === "missing-base") {
+          consola.warn(`${pc.yellow(file.path)} ${pc.dim(file.detail ?? "base snapshot missing")}`);
         }
       }
       for (const kept of result.kept) {
+        if (skipKeptLog.has(kept.path)) continue;
         consola.log(pc.dim(describeKept(kept)));
       }
+
+      const changed = result.refreshed.length > 0 || result.files.length > 0;
+      if (!changed && result.ok) {
+        const n = result.customizedKept;
+        const label = n === 1 ? "customized file kept" : "customized files kept";
+        consola.success(`SDD templates up to date (${n} ${label})`);
+      }
+
       if (!result.ok) {
         process.exitCode = 1;
       }

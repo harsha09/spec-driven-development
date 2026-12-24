@@ -1716,6 +1716,46 @@ stages:
     expect(diff.stdout).toContain("No upstream template changes");
     const upgrade = runSdd(root, ["upgrade"]);
     expect(upgrade.status).toBe(0);
+    expect(upgrade.stdout + upgrade.stderr).toMatch(/up to date/i);
+  });
+
+  it("upgrade rejects unexpected positional arguments", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-upgrade-extra-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const out = runSdd(root, ["upgrade", "nope"]);
+    expect(out.status).toBe(2);
+    expect(out.stdout + out.stderr).toMatch(/Unexpected argument/i);
+  });
+
+  it("upgrade --sidecar-new without --review exits non-zero", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-upgrade-sidecar-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const out = runSdd(root, ["upgrade", "--sidecar-new"]);
+    expect(out.status).toBe(2);
+    expect(out.stdout + out.stderr).toMatch(/requires.*--review/i);
+  });
+
+  it("templates diff rejects invalid paths", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-templates-diff-bad-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const out = runSdd(root, ["templates", "diff", "../outside"]);
+    expect(out.status).toBe(1);
+    expect(out.stderr).toMatch(/Tracked workflow/i);
+  });
+
+  it("templates diff path --json returns JSON when there are no upstream changes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-templates-diff-json-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const out = runSdd(root, ["templates", "diff", ".sdd/templates/intent.md", "--json"]);
+    expect(out.status).toBe(0);
+    const parsed = JSON.parse(out.stdout) as { version: number; files: unknown[] };
+    expect(parsed.version).toBe(1);
+    expect(parsed.files).toEqual([]);
+    expect(out.stdout).not.toContain("No upstream changes for that path");
   });
 
   it("names --label when a role is created without one", async () => {

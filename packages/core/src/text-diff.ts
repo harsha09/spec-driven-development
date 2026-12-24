@@ -27,18 +27,40 @@ function lcs(a: string[], b: string[]): number[][] {
 
 type Hunk = { aStart: number; aEnd: number; bStart: number; bEnd: number };
 
+function coalesceHunks(list: Hunk[]): Hunk[] {
+  const filtered = list.filter((h) => h.aStart < h.aEnd || h.bStart < h.bEnd);
+  if (filtered.length === 0) return [];
+  const out: Hunk[] = [filtered[0]!];
+  for (let k = 1; k < filtered.length; k++) {
+    const prev = out[out.length - 1]!;
+    const cur = filtered[k]!;
+    if (prev.aEnd === cur.aStart && prev.bEnd === cur.bStart) {
+      out[out.length - 1] = {
+        aStart: prev.aStart,
+        aEnd: cur.aEnd,
+        bStart: prev.bStart,
+        bEnd: cur.bEnd,
+      };
+    } else {
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
 function hunks(a: string[], b: string[]): Hunk[] {
   const dp = lcs(a, b);
-  const out: Hunk[] = [];
+  type Op = { aStart: number; aEnd: number; bStart: number; bEnd: number };
+  const raw: Op[] = [];
   let i = 0;
   let j = 0;
-  let hA = -1;
-  let hB = -1;
+  let startA = -1;
+  let startB = -1;
   const flush = () => {
-    if (hA >= 0) {
-      out.push({ aStart: hA, aEnd: i, bStart: hB, bEnd: j });
-      hA = -1;
-      hB = -1;
+    if (startA >= 0) {
+      raw.push({ aStart: startA, aEnd: i, bStart: startB, bEnd: j });
+      startA = -1;
+      startB = -1;
     }
   };
   while (i < a.length && j < b.length) {
@@ -48,18 +70,33 @@ function hunks(a: string[], b: string[]): Hunk[] {
       j++;
       continue;
     }
-    if (hA < 0) {
-      hA = i;
-      hB = j;
+    if (startA < 0) {
+      startA = i;
+      startB = j;
     }
     if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
     else j++;
   }
   flush();
-  if (i < a.length || j < b.length) {
-    out.push({ aStart: i, aEnd: a.length, bStart: j, bEnd: b.length });
+  if (i < a.length) {
+    raw.push({ aStart: i, aEnd: a.length, bStart: j, bEnd: j });
   }
-  return out.filter((h) => h.aStart < h.aEnd || h.bStart < h.bEnd);
+  if (j < b.length) {
+    raw.push({ aStart: a.length, aEnd: a.length, bStart: j, bEnd: b.length });
+  }
+  return coalesceHunks(raw);
+}
+
+function linesEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function hunkReplacement(side: string[], h: Hunk): string[] {
+  return side.slice(h.bStart, h.bEnd);
 }
 
 export function formatUnifiedDiff(
@@ -89,8 +126,16 @@ export interface ThreeWayMergeResult {
   conflict: boolean;
 }
 
+const CONFLICT_MARKER_RE = /^<<<<<<< |^=======\s*$|^>>>>>>> /m;
+
+/** True when the body still has an unresolved three-way merge conflict. */
+export function hasMergeConflictMarkers(text: string): boolean {
+  return CONFLICT_MARKER_RE.test(text);
+}
+
 /**
  * Three-way line merge: `base` is the common ancestor, `local` is on disk, `remote` is new upstream.
+ * Uses base-anchored hunks from {@link hunks}; conflicts only when local and remote hunks overlap on base.
  */
 export function threeWayMerge(base: string, local: string, remote: string): ThreeWayMergeResult {
   if (local === remote) return { merged: local, conflict: false };
@@ -100,79 +145,94 @@ export function threeWayMerge(base: string, local: string, remote: string): Thre
   const b = splitLines(base);
   const l = splitLines(local);
   const r = splitLines(remote);
+  const lh = hunks(b, l);
+  const rh = hunks(b, r);
   const out: string[] = [];
   let conflict = false;
   let bi = 0;
   let li = 0;
   let ri = 0;
+  const eof = b.length;
 
-  while (bi < b.length || li < l.length || ri < r.length) {
-    while (bi < b.length && li < l.length && ri < r.length && b[bi] === l[li] && b[bi] === r[ri]) {
+  while (li < lh.length || ri < rh.length || bi < eof) {
+    while (li < lh.length && lh[li]!.aEnd < bi) li++;
+    while (ri < rh.length && rh[ri]!.aEnd < bi) ri++;
+
+    const lH = li < lh.length ? lh[li] : undefined;
+    const rH = ri < rh.length ? rh[ri] : undefined;
+    const lAt = lH?.aStart ?? Number.POSITIVE_INFINITY;
+    const rAt = rH?.aStart ?? Number.POSITIVE_INFINITY;
+    const nextEdit = Math.min(lAt, rAt);
+
+    while (bi < nextEdit && bi < eof) {
       out.push(b[bi]!);
       bi++;
-      li++;
-      ri++;
     }
 
-    if (bi >= b.length && li >= l.length && ri >= r.length) break;
-
-    const localAt = li < l.length ? l[li] : undefined;
-    const remoteAt = ri < r.length ? r[ri] : undefined;
-    const baseAt = bi < b.length ? b[bi] : undefined;
-
-    const localChanged = localAt !== baseAt;
-    const remoteChanged = remoteAt !== baseAt;
-
-    if (!localChanged && remoteChanged) {
-      out.push(remoteAt!);
-      if (baseAt !== undefined) bi++;
-      li++;
-      ri++;
-      continue;
-    }
-    if (localChanged && !remoteChanged) {
-      out.push(localAt!);
-      if (baseAt !== undefined) bi++;
-      li++;
-      ri++;
-      continue;
-    }
-    if (!localChanged && !remoteChanged) {
-      if (localAt === remoteAt && localAt !== undefined) {
-        out.push(localAt);
-        bi++;
+    if (bi >= eof && nextEdit >= eof) {
+      if (lH && lAt >= eof && rH && rAt >= eof && lAt === rAt) {
+        const lIns = hunkReplacement(l, lH);
+        const rIns = hunkReplacement(r, rH);
+        if (linesEqual(lIns, rIns)) out.push(...lIns);
+        else {
+          conflict = true;
+          out.push("<<<<<<< local", ...lIns, "=======", ...rIns, ">>>>>>> SDD upstream");
+        }
         li++;
         ri++;
         continue;
       }
-      break;
+      if (lH && lAt >= eof && (!rH || rAt > lAt)) {
+        out.push(...hunkReplacement(l, lH));
+        li++;
+        continue;
+      }
+      if (rH && rAt >= eof && (!lH || lAt > rAt)) {
+        out.push(...hunkReplacement(r, rH));
+        ri++;
+        continue;
+      }
+      if (!lH && !rH) break;
     }
 
-    // Both changed the same region
-    if (localAt === remoteAt) {
-      out.push(localAt!);
-      bi++;
+    if (lH && lAt === bi && rH && rAt === bi) {
+      const end = Math.max(lH.aEnd, rH.aEnd);
+      const lPart = hunkReplacement(l, lH);
+      const rPart = hunkReplacement(r, rH);
+      if (linesEqual(lPart, rPart)) out.push(...lPart);
+      else {
+        conflict = true;
+        out.push("<<<<<<< local", ...lPart, "=======", ...rPart, ">>>>>>> SDD upstream");
+      }
+      bi = end;
       li++;
       ri++;
       continue;
     }
 
-    conflict = true;
-    out.push("<<<<<<< local");
-    while (li < l.length && (bi >= b.length || l[li] !== b[bi])) {
-      out.push(l[li]!);
+    if (lH && lAt === bi) {
+      out.push(...hunkReplacement(l, lH));
+      bi = lH.aEnd;
       li++;
+      continue;
     }
-    out.push("=======");
-    while (ri < r.length && (bi >= b.length || r[ri] !== b[ri])) {
-      out.push(r[ri]!);
+
+    if (rH && rAt === bi) {
+      out.push(...hunkReplacement(r, rH));
+      bi = rH.aEnd;
       ri++;
+      continue;
     }
-    out.push(">>>>>>> SDD upstream");
-    if (bi < b.length) bi++;
+
+    if (bi < eof) {
+      out.push(b[bi]!);
+      bi++;
+    } else if (!lH && !rH) {
+      break;
+    }
   }
 
   return { merged: joinLines(out), conflict };
 }
 
-export { splitLines, joinLines };
+export { splitLines, joinLines, hunks };

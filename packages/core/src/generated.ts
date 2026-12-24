@@ -72,6 +72,8 @@ export const GeneratedManifestFileRecordSchema = z.strictObject({
   hash: HASH,
   baseHash: HASH,
   sddVersion: z.string().min(1),
+  /** Set when `sdd upgrade --review` left conflict markers; cleared after manual resolution. */
+  reviewConflict: z.boolean().optional(),
 });
 
 export type GeneratedManifestFileRecord = z.infer<typeof GeneratedManifestFileRecordSchema>;
@@ -150,17 +152,38 @@ export function setManifestFileRecord(
   manifest: GeneratedManifest,
   projectRelative: string,
   body: string,
-  opts: { sddVersion?: string; baseBody?: string } = {},
+  opts: {
+    sddVersion?: string;
+    baseBody?: string;
+    reviewConflict?: boolean;
+    clearReviewConflict?: boolean;
+  } = {},
 ): GeneratedManifestFileRecord {
   const hash = contentHash(body);
   const baseBody = opts.baseBody ?? body;
+  const prev = manifest.files[projectRelative];
   const record: GeneratedManifestFileRecord = {
     hash,
     baseHash: contentHash(baseBody),
     sddVersion: opts.sddVersion ?? SDD_CORE_VERSION,
   };
+  if (opts.reviewConflict === true) record.reviewConflict = true;
+  else if (opts.clearReviewConflict === true) {
+    // omit
+  } else if (prev?.reviewConflict) record.reviewConflict = true;
   manifest.files[projectRelative] = record;
   return record;
+}
+
+export function setManifestReviewConflict(
+  manifest: GeneratedManifest,
+  projectRelative: string,
+  conflict: boolean,
+): void {
+  const entry = manifest.files[projectRelative];
+  if (!entry) return;
+  if (conflict) entry.reviewConflict = true;
+  else entry.reviewConflict = undefined;
 }
 
 export interface ReconcileGeneratedResult {
@@ -256,81 +279,133 @@ async function symlinkInPath(projectRoot: string, relativePath: string): Promise
   return null;
 }
 
+type ReconcileOneResult =
+  | { kind: "created"; changed: true }
+  | { kind: "refreshed"; changed: true }
+  | { kind: "kept"; kept: KeptFile; changed: false }
+  | { kind: "unchanged"; changed: false };
+
+export async function reconcileOneGeneratedFile(
+  projectRoot: string,
+  projectRelative: string,
+  generated: string,
+  manifest: GeneratedManifest,
+  force: boolean,
+): Promise<ReconcileOneResult> {
+  const destPath = join(projectRoot, projectRelative);
+  const symlinkPath = await symlinkInPath(projectRoot, projectRelative);
+  if (symlinkPath) {
+    return { kind: "kept", kept: { path: symlinkPath, reason: "symlink" }, changed: false };
+  }
+
+  const generatedHash = contentHash(generated);
+  if (!(await pathExists(destPath))) {
+    await writeText(destPath, generated);
+    setManifestFileRecord(manifest, projectRelative, generated);
+    await writeBaseSnapshot(projectRoot, projectRelative, generated);
+    return { kind: "created", changed: true };
+  }
+
+  let current: string;
+  try {
+    const st = await lstat(destPath);
+    if (!st.isFile()) {
+      return {
+        kind: "kept",
+        kept: { path: projectRelative, reason: "unreadable" },
+        changed: false,
+      };
+    }
+    current = await readText(destPath);
+  } catch {
+    return { kind: "kept", kept: { path: projectRelative, reason: "unreadable" }, changed: false };
+  }
+
+  const currentHash = contentHash(current);
+  let previousHash = manifestFileHash(manifest.files[projectRelative]);
+  if (!previousHash) {
+    if (currentHash !== generatedHash) {
+      return {
+        kind: "kept",
+        kept: { path: projectRelative, reason: "not-generated" },
+        changed: false,
+      };
+    }
+    setManifestFileRecord(manifest, projectRelative, generated);
+    await writeBaseSnapshot(projectRoot, projectRelative, generated);
+    previousHash = generatedHash;
+  }
+  if (currentHash !== previousHash) {
+    return { kind: "kept", kept: { path: projectRelative, reason: "edited" }, changed: false };
+  }
+  if (force && current !== generated) {
+    await writeText(destPath, generated);
+    setManifestFileRecord(manifest, projectRelative, generated);
+    await writeBaseSnapshot(projectRoot, projectRelative, generated);
+    return { kind: "refreshed", changed: true };
+  }
+  return { kind: "unchanged", changed: false };
+}
+
+function foldReconcileOne(
+  agg: ReconcileGeneratedResult,
+  projectRelative: string,
+  one: ReconcileOneResult,
+): void {
+  if (one.kind === "created") {
+    agg.created.push(projectRelative);
+    agg.changed = true;
+  } else if (one.kind === "refreshed") {
+    agg.refreshed.push(projectRelative);
+    agg.changed = true;
+  } else if (one.kind === "kept") {
+    agg.kept.push(one.kept);
+  }
+}
+
+/** Refresh manifest-tracked files whose shipped bodies are provided by path. */
+export async function reconcileManifestShippedFiles(
+  projectRoot: string,
+  manifest: GeneratedManifest,
+  shippedByPath: ReadonlyMap<string, string>,
+  projectPathPrefix: string,
+  force: boolean,
+): Promise<ReconcileGeneratedResult> {
+  const result: ReconcileGeneratedResult = { created: [], refreshed: [], kept: [], changed: false };
+  for (const path of Object.keys(manifest.files).sort((a, b) => a.localeCompare(b))) {
+    if (!path.startsWith(projectPathPrefix)) continue;
+    const generated = shippedByPath.get(path);
+    if (generated === undefined) continue;
+    foldReconcileOne(
+      result,
+      path,
+      await reconcileOneGeneratedFile(projectRoot, path, generated, manifest, force),
+    );
+  }
+  return result;
+}
+
 export async function reconcileGeneratedTree(
   projectRoot: string,
   sourceDir: string,
-  destinationDir: string,
+  _destinationDir: string,
   destinationRelative: string,
   manifest: GeneratedManifest,
   force: boolean,
 ): Promise<ReconcileGeneratedResult> {
-  const created: string[] = [];
-  const refreshed: string[] = [];
-  const kept: KeptFile[] = [];
-  let changed = false;
+  const result: ReconcileGeneratedResult = { created: [], refreshed: [], kept: [], changed: false };
 
   for (const relativeFile of await defaultFiles(sourceDir)) {
     const projectRelative = `${destinationRelative}/${relativeFile}`;
-    const sourcePath = join(sourceDir, relativeFile);
-    const destPath = join(destinationDir, relativeFile);
-    const symlinkPath = await symlinkInPath(projectRoot, projectRelative);
-    if (symlinkPath) {
-      kept.push({ path: symlinkPath, reason: "symlink" });
-      continue;
-    }
-
-    const generated = await readText(sourcePath);
-    const generatedHash = contentHash(generated);
-    if (!(await pathExists(destPath))) {
-      await writeText(destPath, generated);
-      setManifestFileRecord(manifest, projectRelative, generated);
-      await writeBaseSnapshot(projectRoot, projectRelative, generated);
-      created.push(projectRelative);
-      changed = true;
-      continue;
-    }
-
-    let current: string;
-    try {
-      const st = await lstat(destPath);
-      if (!st.isFile()) {
-        kept.push({ path: projectRelative, reason: "unreadable" });
-        continue;
-      }
-      current = await readText(destPath);
-    } catch {
-      kept.push({ path: projectRelative, reason: "unreadable" });
-      continue;
-    }
-
-    const currentHash = contentHash(current);
-    let previousHash = manifestFileHash(manifest.files[projectRelative]);
-    if (!previousHash) {
-      // No recorded hash. A byte-for-byte match (line endings aside) is the
-      // bundled file, so record it. A later --force can then refresh it.
-      // Anything else is a user's file and stays kept.
-      if (currentHash !== generatedHash) {
-        kept.push({ path: projectRelative, reason: "not-generated" });
-        continue;
-      }
-      setManifestFileRecord(manifest, projectRelative, generated);
-      await writeBaseSnapshot(projectRoot, projectRelative, generated);
-      previousHash = generatedHash;
-    }
-    if (currentHash !== previousHash) {
-      kept.push({ path: projectRelative, reason: "edited" });
-      continue;
-    }
-    if (force && current !== generated) {
-      await writeText(destPath, generated);
-      setManifestFileRecord(manifest, projectRelative, generated);
-      await writeBaseSnapshot(projectRoot, projectRelative, generated);
-      refreshed.push(projectRelative);
-      changed = true;
-    }
+    const generated = await readText(join(sourceDir, relativeFile));
+    foldReconcileOne(
+      result,
+      projectRelative,
+      await reconcileOneGeneratedFile(projectRoot, projectRelative, generated, manifest, force),
+    );
   }
 
-  return { created, refreshed, kept, changed };
+  return result;
 }
 
 export function describeKept(k: KeptFile): string {

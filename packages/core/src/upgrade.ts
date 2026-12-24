@@ -1,33 +1,46 @@
 import { join } from "pathe";
 import { defaultTemplatesDir, defaultWorkflowsDir } from "./defaults.js";
-import { readText, writeText } from "./fs.js";
+import { pathExists, readText, writeText } from "./fs.js";
 import {
   type KeptFile,
   contentHash,
   loadGeneratedManifest,
   manifestFileHash,
-  readBaseSnapshot,
   reconcileGeneratedTree,
+  reconcileManifestShippedFiles,
   saveGeneratedManifest,
   setManifestFileRecord,
+  setManifestReviewConflict,
   writeBaseSnapshot,
 } from "./generated.js";
 import { repairRequiredIgnores } from "./init.js";
 import { sddRoot, templatesDir, workflowsDir } from "./paths.js";
 import { loadShippedDefaults } from "./shipped-defaults.js";
-import { collectTemplateDiffs } from "./template-diff.js";
-import { threeWayMerge } from "./text-diff.js";
+import { collectTemplateDiffs, resolveBaseBody } from "./template-diff.js";
+import { hasMergeConflictMarkers, threeWayMerge } from "./text-diff.js";
 
 export interface UpgradeOptions {
   projectRoot: string;
   review?: boolean;
   /** When true, write conflicted merges to `<path>.new` and leave the original untouched. */
   sidecarNew?: boolean;
+  /** Keep local bodies for pending upstream files and advance the manifest base. */
+  acceptLocal?: boolean;
 }
 
 export interface UpgradeFileResult {
   path: string;
-  action: "updated" | "merged" | "conflict" | "kept" | "sidecar";
+  action:
+    | "updated"
+    | "merged"
+    | "conflict"
+    | "kept"
+    | "sidecar"
+    | "sidecar-exists"
+    | "missing-base"
+    | "still-conflicted"
+    | "resolved"
+    | "accepted-local";
   detail?: string;
 }
 
@@ -36,26 +49,26 @@ export interface UpgradeResult {
   kept: KeptFile[];
   files: UpgradeFileResult[];
   ok: boolean;
+  customizedKept: number;
 }
 
-async function resolveBaseBody(
+async function writeSidecarIfMissing(
   projectRoot: string,
   projectRelative: string,
-  baseHash: string,
-  shippedContent: string,
-): Promise<string> {
-  const snapshot = await readBaseSnapshot(projectRoot, projectRelative);
-  if (snapshot !== null && contentHash(snapshot) === baseHash) return snapshot;
-  if (contentHash(shippedContent) === baseHash) return shippedContent;
-  if (snapshot !== null) return snapshot;
-  return shippedContent;
+  body: string,
+): Promise<"written" | "exists"> {
+  const path = join(projectRoot, `${projectRelative}.new`);
+  if (await pathExists(path)) return "exists";
+  await writeText(path, body);
+  return "written";
 }
 
 export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResult> {
-  const { projectRoot, review = false, sidecarNew = false } = opts;
+  const { projectRoot, review = false, sidecarNew = false, acceptLocal = false } = opts;
   const manifestPath = join(sddRoot(projectRoot), ".generated.json");
   const manifest = await loadGeneratedManifest(manifestPath);
   const shipped = await loadShippedDefaults(projectRoot);
+  const shippedContent = new Map([...shipped.entries()].map(([path, def]) => [path, def.content]));
   const refreshed: string[] = [];
   const kept: KeptFile[] = [];
   const files: UpgradeFileResult[] = [];
@@ -83,8 +96,24 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
   refreshed.push(...tResult.refreshed);
   kept.push(...tResult.kept);
 
+  const roleResult = await reconcileManifestShippedFiles(
+    projectRoot,
+    manifest,
+    shippedContent,
+    ".sdd/roles/",
+    true,
+  );
+  refreshed.push(...roleResult.refreshed);
+  kept.push(...roleResult.kept);
+
+  const refreshedSet = new Set(refreshed);
+  const customizedKept = kept.filter((k) => k.reason === "edited").length;
+
   if (review) {
-    const pending = await collectTemplateDiffs(projectRoot);
+    const pending = await collectTemplateDiffs(projectRoot, undefined, {
+      manifest,
+      skipPaths: refreshedSet,
+    });
     for (const entry of pending.files) {
       const shippedDef = shipped.get(entry.path);
       if (!shippedDef) continue;
@@ -95,31 +124,91 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
       const currentHash = contentHash(local);
       const manifestHash = manifestFileHash(record);
 
+      if (hasMergeConflictMarkers(local)) {
+        ok = false;
+        setManifestReviewConflict(manifest, entry.path, true);
+        files.push({
+          path: entry.path,
+          action: "still-conflicted",
+          detail: "conflict markers present — edit or resolve, then re-run",
+        });
+        continue;
+      }
+
+      if (record.reviewConflict) {
+        setManifestFileRecord(manifest, entry.path, local, {
+          baseBody: shippedDef.content,
+          clearReviewConflict: true,
+        });
+        await writeBaseSnapshot(projectRoot, entry.path, shippedDef.content);
+        files.push({ path: entry.path, action: "resolved" });
+        continue;
+      }
+
+      if (acceptLocal && currentHash !== manifestHash) {
+        setManifestFileRecord(manifest, entry.path, local, {
+          baseBody: shippedDef.content,
+          clearReviewConflict: true,
+        });
+        await writeBaseSnapshot(projectRoot, entry.path, shippedDef.content);
+        files.push({ path: entry.path, action: "accepted-local" });
+        continue;
+      }
+
       if (currentHash === manifestHash) {
         await writeText(dest, shippedDef.content);
-        setManifestFileRecord(manifest, entry.path, shippedDef.content);
+        setManifestFileRecord(manifest, entry.path, shippedDef.content, {
+          clearReviewConflict: true,
+        });
         await writeBaseSnapshot(projectRoot, entry.path, shippedDef.content);
-        refreshed.push(entry.path);
+        if (!refreshedSet.has(entry.path)) {
+          refreshed.push(entry.path);
+          refreshedSet.add(entry.path);
+        }
         files.push({ path: entry.path, action: "updated" });
         continue;
       }
 
-      const baseBody = await resolveBaseBody(
-        projectRoot,
-        entry.path,
-        record.baseHash,
-        shippedDef.content,
-      );
+      const baseBody = await resolveBaseBody(projectRoot, entry.path, record.baseHash);
+      if (baseBody === null) {
+        ok = false;
+        const sidecarRel = `${entry.path}.new`;
+        const wrote = await writeSidecarIfMissing(projectRoot, entry.path, shippedDef.content);
+        if (wrote === "exists") {
+          files.push({
+            path: entry.path,
+            action: "sidecar-exists",
+            detail: `${sidecarRel} already exists — compare, apply, or delete it`,
+          });
+        } else {
+          files.push({
+            path: entry.path,
+            action: "missing-base",
+            detail: `${sidecarRel} (shipped body; base snapshot missing — merge skipped)`,
+          });
+        }
+        continue;
+      }
+
       const { merged, conflict } = threeWayMerge(baseBody, local, shippedDef.content);
       if (conflict) {
         ok = false;
+        setManifestReviewConflict(manifest, entry.path, true);
         if (sidecarNew) {
-          await writeText(`${dest}.new`, merged);
-          files.push({
-            path: entry.path,
-            action: "sidecar",
-            detail: `${entry.path}.new`,
-          });
+          const wrote = await writeSidecarIfMissing(projectRoot, entry.path, merged);
+          if (wrote === "exists") {
+            files.push({
+              path: entry.path,
+              action: "sidecar-exists",
+              detail: `${entry.path}.new already exists — compare, apply, or delete it`,
+            });
+          } else {
+            files.push({
+              path: entry.path,
+              action: "sidecar",
+              detail: `${entry.path}.new`,
+            });
+          }
         } else {
           await writeText(dest, merged);
           files.push({ path: entry.path, action: "conflict" });
@@ -128,7 +217,10 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
       }
 
       await writeText(dest, merged);
-      setManifestFileRecord(manifest, entry.path, merged, { baseBody: shippedDef.content });
+      setManifestFileRecord(manifest, entry.path, merged, {
+        baseBody: shippedDef.content,
+        clearReviewConflict: true,
+      });
       await writeBaseSnapshot(projectRoot, entry.path, shippedDef.content);
       files.push({ path: entry.path, action: "merged" });
     }
@@ -137,6 +229,5 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
   await saveGeneratedManifest(manifestPath, manifest);
   await repairRequiredIgnores(projectRoot);
 
-  const uniqueRefreshed = [...new Set(refreshed)];
-  return { refreshed: uniqueRefreshed, kept, files, ok };
+  return { refreshed, kept, files, ok, customizedKept };
 }

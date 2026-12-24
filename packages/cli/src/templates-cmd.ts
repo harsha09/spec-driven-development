@@ -1,4 +1,5 @@
 import {
+  TemplateDiffPathError,
   collectTemplateDiffs,
   collectTemplateStatus,
   formatTemplateDiffReport,
@@ -7,6 +8,14 @@ import { defineCommand } from "citty";
 import { consola } from "consola";
 import pc from "picocolors";
 import { withProject } from "./project.js";
+
+function printTrackedPaths(paths: string[]): void {
+  if (paths.length === 0) return;
+  process.stderr.write("Tracked workflow, template, and role paths:\n");
+  for (const path of paths) {
+    process.stderr.write(`  ${path}\n`);
+  }
+}
 
 const status = defineCommand({
   meta: {
@@ -47,7 +56,7 @@ const diff = defineCommand({
   args: {
     path: {
       type: "positional",
-      description: "Optional project-relative path (e.g. .sdd/templates/intent.md)",
+      description: "Optional project-relative path (e.g. .sdd/templates/intent.md or intent.md)",
       required: false,
     },
     json: {
@@ -59,16 +68,34 @@ const diff = defineCommand({
   async run({ args }) {
     await withProject(async ({ root }) => {
       const filter = args.path?.trim() || undefined;
-      const report = await collectTemplateDiffs(root, filter);
-      if (filter && report.files.length === 0) {
-        consola.log(pc.dim("No upstream changes for that path since the recorded base."));
-        return;
+      try {
+        const report = await collectTemplateDiffs(root, filter);
+        if (args.json) {
+          process.stdout.write(`${JSON.stringify(report)}\n`);
+          return;
+        }
+        if (filter && report.files.length === 0) {
+          consola.log(pc.dim("No upstream changes for that path since the recorded base."));
+          return;
+        }
+        process.stdout.write(formatTemplateDiffReport(report));
+      } catch (err) {
+        if (!(err instanceof TemplateDiffPathError)) throw err;
+        if (args.json) {
+          process.stdout.write(
+            `${JSON.stringify({
+              error: err.code,
+              message: err.message,
+              trackedPaths: err.trackedPaths ?? [],
+            })}\n`,
+          );
+          process.exitCode = 1;
+          return;
+        }
+        consola.error(pc.red(err.message));
+        if (err.trackedPaths) printTrackedPaths(err.trackedPaths);
+        process.exitCode = 1;
       }
-      if (args.json) {
-        process.stdout.write(`${JSON.stringify(report)}\n`);
-        return;
-      }
-      process.stdout.write(formatTemplateDiffReport(report));
     });
   },
 });

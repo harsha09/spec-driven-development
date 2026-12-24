@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "pathe";
 import { pathExists, readText } from "./fs.js";
 import {
+  type GeneratedManifest,
   contentHash,
   loadGeneratedManifest,
   manifestBaseHash,
@@ -24,14 +25,84 @@ export interface TemplateDiffEntry {
   baseSddVersion: string;
   shippedSddVersion: string;
   state: GeneratedFileState;
+  baseSnapshotMissing: boolean;
   upstreamDiff: string;
   localDiff: string;
+  /** When the base snapshot is missing: local → shipped (full picture without base). */
+  fallbackDiff: string;
 }
 
 export interface TemplateDiffReport {
   version: 1;
   sddVersion: string;
   files: TemplateDiffEntry[];
+}
+
+export interface CollectTemplateDiffsOptions {
+  manifest?: GeneratedManifest;
+  skipPaths?: ReadonlySet<string>;
+}
+
+export class TemplateDiffPathError extends Error {
+  readonly code: "invalid_path" | "unknown_path" | "ambiguous_path";
+
+  constructor(
+    code: TemplateDiffPathError["code"],
+    message: string,
+    readonly trackedPaths?: string[],
+  ) {
+    super(message);
+    this.name = "TemplateDiffPathError";
+    this.code = code;
+  }
+}
+
+function listTrackedManifestPaths(manifest: GeneratedManifest): string[] {
+  return Object.keys(manifest.files)
+    .filter((path) => kindForPath(path) !== null)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** Resolve a CLI filter to a project-relative manifest path. */
+export async function resolveTemplateDiffFilter(
+  projectRoot: string,
+  raw: string,
+  manifest?: GeneratedManifest,
+): Promise<string> {
+  const input = raw.trim().replace(/^\.\//, "");
+  if (!input || input.includes("..") || input.startsWith("/") || input.includes("\\")) {
+    const tracked =
+      manifest !== undefined
+        ? listTrackedManifestPaths(manifest)
+        : listTrackedManifestPaths(
+            await loadGeneratedManifest(join(sddRoot(projectRoot), ".generated.json")),
+          );
+    throw new TemplateDiffPathError(
+      "invalid_path",
+      `Invalid template path "${raw}"; use a project-relative path under .sdd/workflows/, .sdd/templates/, or .sdd/roles/.`,
+      tracked,
+    );
+  }
+
+  const loaded =
+    manifest ?? (await loadGeneratedManifest(join(sddRoot(projectRoot), ".generated.json")));
+  const tracked = listTrackedManifestPaths(loaded);
+  if (tracked.includes(input)) return input;
+
+  const matches =
+    input.includes("/") || !input
+      ? []
+      : tracked.filter((path) => path.endsWith(`/${input}`) || path === input);
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    throw new TemplateDiffPathError(
+      "ambiguous_path",
+      `Path "${raw}" matches multiple tracked files: ${matches.join(", ")}`,
+      tracked,
+    );
+  }
+
+  throw new TemplateDiffPathError("unknown_path", `Unknown template path "${raw}".`, tracked);
 }
 
 function kindForPath(projectRelative: string): GeneratedFileKind | null {
@@ -41,38 +112,37 @@ function kindForPath(projectRelative: string): GeneratedFileKind | null {
   return null;
 }
 
-async function resolveBaseBody(
+/** Loads the recorded base body only when a snapshot matches `entryBaseHash`. */
+export async function resolveBaseBody(
   projectRoot: string,
   projectRelative: string,
   entryBaseHash: string | undefined,
-  shippedContent: string | undefined,
-): Promise<string> {
+): Promise<string | null> {
+  if (!entryBaseHash) return null;
   const snapshot = await readBaseSnapshot(projectRoot, projectRelative);
   if (snapshot !== null && contentHash(snapshot) === entryBaseHash) return snapshot;
-  if (
-    shippedContent !== undefined &&
-    entryBaseHash &&
-    contentHash(shippedContent) === entryBaseHash
-  ) {
-    return shippedContent;
-  }
-  if (snapshot !== null) return snapshot;
-  return shippedContent ?? "";
+  return null;
 }
 
 export async function collectTemplateDiffs(
   projectRoot: string,
   filterPath?: string,
+  opts: CollectTemplateDiffsOptions = {},
 ): Promise<TemplateDiffReport> {
-  const manifest = await loadGeneratedManifest(join(sddRoot(projectRoot), ".generated.json"));
+  const manifest =
+    opts.manifest ?? (await loadGeneratedManifest(join(sddRoot(projectRoot), ".generated.json")));
   const shipped = await loadShippedDefaults(projectRoot);
   const files: TemplateDiffEntry[] = [];
-  const normalizedFilter = filterPath?.replace(/^\.\//, "");
+  const normalizedFilter =
+    filterPath !== undefined && filterPath.trim() !== ""
+      ? await resolveTemplateDiffFilter(projectRoot, filterPath, manifest)
+      : undefined;
 
   for (const [path, record] of Object.entries(manifest.files).sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
     if (normalizedFilter && path !== normalizedFilter) continue;
+    if (opts.skipPaths?.has(path)) continue;
     const kind = kindForPath(path);
     if (!kind) continue;
     const shippedDef = shipped.get(path);
@@ -96,20 +166,37 @@ export async function collectTemplateDiffs(
       currentHash,
       shippedHash: shippedDef.hash,
     });
-    const baseBody = await resolveBaseBody(projectRoot, path, baseHash, shippedDef.content);
+    const baseBody = await resolveBaseBody(projectRoot, path, baseHash);
+    const baseSnapshotMissing = baseBody === null;
     const baseLabel = `base (SDD ${record.sddVersion})`;
-    const upstreamDiff = formatUnifiedDiff(
-      baseLabel,
-      `shipped (SDD ${SDD_CORE_VERSION})`,
-      path,
-      path,
-      baseBody,
-      shippedDef.content,
-    );
-    const localDiff =
-      state === "customized"
-        ? formatUnifiedDiff(baseLabel, "local", path, path, baseBody, local)
-        : "";
+    const shippedLabel = `shipped (SDD ${SDD_CORE_VERSION})`;
+
+    let upstreamDiff = "";
+    let localDiff = "";
+    let fallbackDiff = "";
+
+    if (baseSnapshotMissing) {
+      fallbackDiff = formatUnifiedDiff(
+        "local",
+        shippedLabel,
+        path,
+        path,
+        local,
+        shippedDef.content,
+      );
+    } else {
+      upstreamDiff = formatUnifiedDiff(
+        baseLabel,
+        shippedLabel,
+        path,
+        path,
+        baseBody,
+        shippedDef.content,
+      );
+      if (state === "customized") {
+        localDiff = formatUnifiedDiff(baseLabel, "local", path, path, baseBody, local);
+      }
+    }
 
     files.push({
       path,
@@ -117,8 +204,10 @@ export async function collectTemplateDiffs(
       baseSddVersion: record.sddVersion,
       shippedSddVersion: SDD_CORE_VERSION,
       state,
+      baseSnapshotMissing,
       upstreamDiff,
       localDiff,
+      fallbackDiff,
     });
   }
 
@@ -133,13 +222,22 @@ export function formatTemplateDiffReport(report: TemplateDiffReport): string {
   }
   for (const file of report.files) {
     lines.push(`${file.path}  (${file.baseSddVersion} → ${file.shippedSddVersion}, ${file.state})`);
-    if (file.upstreamDiff) {
-      lines.push("Upstream (base → shipped):");
-      lines.push(file.upstreamDiff.trimEnd());
-    }
-    if (file.localDiff) {
-      lines.push("Local edits (base → yours):");
-      lines.push(file.localDiff.trimEnd());
+    if (file.baseSnapshotMissing) {
+      lines.push(
+        `Note: base snapshot missing for recorded base (SDD ${file.baseSddVersion}); showing local → shipped.`,
+      );
+      if (file.fallbackDiff) {
+        lines.push(file.fallbackDiff.trimEnd());
+      }
+    } else {
+      if (file.upstreamDiff) {
+        lines.push("Upstream (base → shipped):");
+        lines.push(file.upstreamDiff.trimEnd());
+      }
+      if (file.localDiff) {
+        lines.push("Local edits (base → yours):");
+        lines.push(file.localDiff.trimEnd());
+      }
     }
     lines.push("");
   }

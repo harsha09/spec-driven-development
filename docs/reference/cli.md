@@ -80,9 +80,10 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd go --answer "..."` | Give the answer the current role is waiting for | When a role asks |
 | `sdd init` | Create sdd files + one AI setup | Once per app |
 | `sdd init --force` | Merge current defaults into supported config; refresh only unchanged SDD-generated workflows/templates and agent files. A file with no manifest hash is recorded as generated when it matches the bundled file | Upgrades |
-| `sdd upgrade` | Refresh workflows and templates that still match the manifest; append missing `.sdd/.gitignore` lines | Upgrades |
+| `sdd upgrade` | Refresh workflows and templates that still match the manifest; append missing `.sdd/.gitignore` lines; print an up-to-date summary when nothing changed | Upgrades |
 | `sdd upgrade --review` | Same as `sdd upgrade`, and three-way-merge upstream changes into customized files (conflicts exit non-zero or write `<file>.new` with `--sidecar-new`) | Upgrades |
-| `sdd templates diff [path]` | Show upstream changes since the recorded base (SDD version labels), plus local edits when customized | Inspection |
+| `sdd upgrade --review --accept-local` | Record your on-disk file and advance the manifest without running a merge | Upgrades |
+| `sdd templates diff [path]` | Show upstream changes since the recorded base (SDD version labels), plus local edits when customized; bare filenames like `intent.md` work when unique | Inspection |
 | `sdd templates status [--json]` | Classify workflows, templates, and roles as stock, customized, stock-but-outdated, or unknown | Inspection |
 | `sdd new "title"` | Start a change pack from a free-form title | Everyday work |
 | `sdd new … -w <pack>` | Choose path (hotfix, feature, …) | You know the path |
@@ -286,6 +287,24 @@ SDD_ROLE_MODEL="node docs/examples/role-model.mjs" sdd role run builder --kind c
 ```
 
 A prompt that contains `changed and open together must list every gap cite` (or the older `changed must list every gap cite.`) is the revision. Its `text` is `Revised draft.`, `changed` lists every gap cite, and `action` is `write_file` on `notes/draft.md`. A prompt that has a `Draft` input and a `Cite ids` input (or an older `Check ids:` list, or `Draft:` and `Cite:` lines) is the critique. Its `text` is `Checked the draft.`, and the gap `text` is `The draft misses this check.` The gap cite is the first line of `Cite ids`. Any other prompt is the author pass and returns `Draft from the local example.` The `write_file` action stops for Allow once, Always allow, or Deny.
+
+## Upgrading workflows and templates
+
+`sdd upgrade` refreshes workflow, template, and role files whose bytes still match the hash recorded in `.sdd/.generated.json`. Customized files are left on disk. When nothing needed updating, the command prints that templates are up to date and how many customized files were kept.
+
+`sdd templates diff` lists upstream changes between the **recorded base** (the SDD version in the manifest) and the templates shipped with the CLI you are running. For a customized file it also shows your local edits from that base. Pass an optional path filter (for example `.sdd/templates/intent.md` or `intent.md` when only one tracked file matches). Invalid, misspelled, or `../` traversal paths exit non-zero and list tracked paths on stderr (`--json` returns `{ error, message, trackedPaths }`).
+
+`sdd upgrade --review` runs after the stock refresh. It three-way-merges upstream changes into files you edited. Non-conflicting merges update the file and manifest. Conflicts leave `<<<<<<<` / `=======` / `>>>>>>>` markers in the file, exit non-zero, and set `reviewConflict` in the manifest so a later run can tell you resolved the file by hand:
+
+1. Edit the file until the conflict markers are gone (or compare/apply a `.new` sidecar).
+2. Run `sdd upgrade --review` again. SDD skips files that still contain markers; when markers are gone it advances `baseHash` to the shipped body without re-merging.
+3. Or run `sdd upgrade --review --accept-local` on a pending file to keep your current text and advance the base without a merge.
+
+`--sidecar-new` requires `--review`. On a conflict it writes the merged body to `<path>.new` and leaves `<path>` unchanged. An existing `<path>.new` is never overwritten; delete or rename it after you compare, or apply it and remove it before re-running.
+
+When the base snapshot under `.sdd/.generated-bases/` is missing or does not match the recorded `baseHash`, SDD does not guess a merge base. `sdd templates diff` shows a local→shipped fallback diff; `sdd upgrade --review` writes shipped content to `<path>.new`, leaves your file unchanged, and does not advance `baseHash` until you resolve it.
+
+A v1 manifest (only per-file content hashes) is upgraded to v2 on the next init or reconcile: each entry gains `baseHash` and `sddVersion`, and base snapshots are written when stock files refresh.
 
 ## Epic stories
 
