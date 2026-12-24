@@ -172,6 +172,18 @@ export function isStageSkipped(meta: ChangeMeta, stageId: string): boolean {
   return false;
 }
 
+/** Optional clarify/brainstorm-style stages (not skippable-only standards like tasks). */
+export function isOptionalStage(stage: Stage): boolean {
+  return Boolean(stage.optional || stage.kind === "clarify" || stage.kind === "brainstorm");
+}
+
+/** Skippable optional stage ids for this change that are not already skipped. */
+export function pendingOptionalStageIds(workflow: Workflow, meta: ChangeMeta): string[] {
+  return resolveStages(workflow, meta)
+    .filter((s) => s.skippable && isOptionalStage(s) && !isStageSkipped(meta, s.id))
+    .map((s) => s.id);
+}
+
 export function shouldAutoSkip(stage: Stage, meta: ChangeMeta): boolean {
   const flags = stage.skip_when?.flags ?? [];
   for (const flag of flags) {

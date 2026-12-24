@@ -54,6 +54,7 @@ import {
   runLocalVerify,
   runSetupStep,
   setActiveChange,
+  skipOptionalStages,
   skipStage,
   startFeatureFromBacklog,
   startGreenfield,
@@ -190,6 +191,16 @@ const newCmd = defineCommand({
       alias: "y",
       default: false,
     },
+    "skip-optional": {
+      type: "boolean",
+      description: "Skip all optional clarify/brainstorm stages after create",
+      default: false,
+    },
+    reason: {
+      type: "string",
+      description: "Reason when using --skip-optional (default: optional stages not needed)",
+      alias: "r",
+    },
     "no-agent": noAgentArg,
   },
   async run({ args }) {
@@ -280,7 +291,7 @@ const newCmd = defineCommand({
         }
       }
 
-      const ctx = await createChange({
+      let ctx = await createChange({
         projectRoot: root,
         config,
         title,
@@ -291,6 +302,18 @@ const newCmd = defineCommand({
         story: parsed.draft.story,
         depends: parsed.draft.depends,
       });
+
+      if (args["skip-optional"]) {
+        const optionalReason =
+          typeof args.reason === "string" && args.reason.trim()
+            ? args.reason.trim()
+            : "optional stages not needed";
+        const skipped = await skipOptionalStages(root, config, ctx.id, optionalReason);
+        ctx = skipped.ctx;
+        if (skipped.skippedStageIds.length) {
+          consola.success(`Skipped optional stages: ${skipped.skippedStageIds.join(", ")}`);
+        }
+      }
 
       consola.success(`Created change ${pc.cyan(ctx.id)}`);
       consola.log(`Workflow: ${ctx.meta.workflow}`);
@@ -479,15 +502,23 @@ const next = defineCommand({
 const skip = defineCommand({
   meta: {
     name: "skip",
-    description: "Skip a stage, then launch the AI agent",
+    description: "Skip a stage (or all optional stages), then launch the AI agent",
   },
   args: {
-    stage: { type: "positional", description: "Stage id to skip", required: true },
+    stage: {
+      type: "positional",
+      description: "Stage id to skip (omit with --optional)",
+      required: false,
+    },
     reason: {
       type: "string",
       description: "Why this stage is skipped",
       alias: "r",
-      required: true,
+    },
+    optional: {
+      type: "boolean",
+      description: "Skip all remaining optional clarify/brainstorm stages",
+      default: false,
     },
     change: { type: "string", description: "Change id", alias: "c" },
     "no-agent": noAgentArg,
@@ -495,8 +526,50 @@ const skip = defineCommand({
   async run({ args }) {
     await withProject(async ({ root, config }) => {
       const id = await resolveChangeId(root, config, args.change);
-      const ctx = await skipStage(root, config, id, args.stage, args.reason);
-      consola.success(`Skipped stage ${args.stage}`);
+      const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+      const stageArg = typeof args.stage === "string" ? args.stage.trim() : "";
+
+      if (args.optional) {
+        if (stageArg) {
+          consola.error("Pass either a stage id or --optional, not both.");
+          process.exit(1);
+        }
+        if (!reason) {
+          consola.error('A reason is required: sdd skip --optional -r "…"');
+          process.exit(1);
+        }
+        const result = await skipOptionalStages(root, config, id, reason);
+        if (!result.skippedStageIds.length) {
+          consola.info("No optional stages left to skip.");
+        } else {
+          consola.success(`Skipped optional stages: ${result.skippedStageIds.join(", ")}`);
+        }
+        consola.log(formatStatus(result.ctx));
+        consola.log("");
+        const launch = await launchConfiguredAgent({
+          projectRoot: root,
+          config,
+          ctx: result.ctx,
+          noAgent: noAgentRequested(args),
+          event:
+            result.skippedStageIds.length > 0
+              ? `skipped optional (${result.skippedStageIds.join(", ")}) · now ${result.ctx.meta.stage}`
+              : `skip optional (none) · now ${result.ctx.meta.stage}`,
+        });
+        await reportAgentLaunch(launch);
+        return;
+      }
+
+      if (!stageArg) {
+        consola.error('Stage id is required, or use sdd skip --optional -r "…"');
+        process.exit(1);
+      }
+      if (!reason) {
+        consola.error(`A reason is required: sdd skip ${stageArg} -r "…"`);
+        process.exit(1);
+      }
+      const ctx = await skipStage(root, config, id, stageArg, reason);
+      consola.success(`Skipped stage ${stageArg}`);
       consola.log(formatStatus(ctx));
       consola.log("");
       const launch = await launchConfiguredAgent({
@@ -504,7 +577,7 @@ const skip = defineCommand({
         config,
         ctx,
         noAgent: noAgentRequested(args),
-        event: `skipped ${args.stage} · now ${ctx.meta.stage}`,
+        event: `skipped ${stageArg} · now ${ctx.meta.stage}`,
       });
       await reportAgentLaunch(launch);
     });

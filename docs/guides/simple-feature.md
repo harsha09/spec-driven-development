@@ -44,10 +44,7 @@ The title can also recommend a workflow if you omit `-w feature`.
 Optional stages can be skipped while you are still on intent. That does not move the stage.
 
 ```bash
-sdd skip clarify_intent -r "clear enough"
-sdd skip brainstorm -r "one clear approach"
-sdd skip clarify_design -r "design is clear"
-sdd skip clarify_tasks -r "tasks are clear"
+sdd skip --optional -r "small change, optional stages not needed"
 
 # replace feature.md
 sdd next --no-agent

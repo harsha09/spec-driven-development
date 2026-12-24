@@ -14,9 +14,11 @@ import {
   pathExists,
   recommendWorkflow,
   runLocalVerify,
+  skipOptionalStages,
   skipStage,
   switchWorkflow,
 } from "../index.js";
+import { pendingOptionalStageIds } from "../workflow.js";
 
 /** Enough prose to pass substantive artifact checks. */
 const meat = (title: string) =>
@@ -89,6 +91,50 @@ describe("change lifecycle", () => {
     await advanceStage(root, config, ctx.id); // acceptance
     const skipped = await skipStage(root, config, ctx.id, "acceptance", "trivial");
     expect(skipped.meta.overrides.skip_stages).toContain("acceptance");
+  });
+
+  it("skipOptionalStages skips all optional feature stages with one audit line each", async () => {
+    const root = await tempProject();
+    const config = await loadConfig(root);
+    const workflow = await loadWorkflow(root, "feature");
+    const ctx = await createChange({
+      projectRoot: root,
+      config,
+      title: "Add export",
+      workflowName: "feature",
+    });
+    const pending = pendingOptionalStageIds(workflow, ctx.meta);
+    expect(pending).toEqual(["clarify_intent", "brainstorm", "clarify_design", "clarify_tasks"]);
+
+    const result = await skipOptionalStages(root, config, ctx.id, "small change");
+    expect(result.skippedStageIds).toEqual(pending);
+    expect(result.ctx.meta.overrides.skip_stages).toEqual(expect.arrayContaining(pending));
+    expect(result.ctx.meta.skipped).toHaveLength(4);
+    for (const entry of result.ctx.meta.skipped ?? []) {
+      expect(entry.reason).toBe("small change");
+    }
+    expect(result.ctx.meta.stage).toBe("intent");
+
+    const again = await skipOptionalStages(root, config, ctx.id, "n/a");
+    expect(again.skippedStageIds).toEqual([]);
+  });
+
+  it("skipOptionalStages advances when the current stage is optional", async () => {
+    const root = await tempProject();
+    const config = await loadConfig(root);
+    let ctx = await createChange({
+      projectRoot: root,
+      config,
+      title: "Add export",
+      workflowName: "feature",
+    });
+    await writeFile(join(ctx.path, "feature.md"), meat("Feature"), "utf8");
+    ctx = (await advanceStage(root, config, ctx.id)).ctx;
+    expect(ctx.meta.stage).toBe("clarify_intent");
+
+    const result = await skipOptionalStages(root, config, ctx.id, "clear");
+    expect(result.skippedStageIds).toContain("clarify_intent");
+    expect(result.ctx.meta.stage).toBe("design");
   });
 
   it("switches workflow per change", async () => {

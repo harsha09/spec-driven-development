@@ -217,7 +217,7 @@ export function incompleteArtifactReason(path: string, content: string | null): 
       `  - How will you know it worked?`,
       ``,
       `Then run: sdd next`,
-      `Optional stages only: sdd skip <stage> -r "not needed"`,
+      `Optional stages only: sdd skip --optional -r "not needed"`,
     ].join("\n");
   }
   return null;

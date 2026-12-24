@@ -550,6 +550,48 @@ stages:
     expect(handoff.length).toBeGreaterThan(50);
   });
 
+  it("sdd skip --optional and sdd new --skip-optional record one audit line per stage (#186)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-skip-optional-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+
+    const created = runSdd(root, [
+      "new",
+      "Todo CSV export",
+      "-w",
+      "feature",
+      "-y",
+      "--skip-optional",
+      "-r",
+      "lean path",
+      "--no-agent",
+    ]);
+    const createdOut = created.stderr + created.stdout;
+    expect(created.status, createdOut).toBe(0);
+    expect(createdOut).toMatch(/Skipped optional stages:/);
+
+    const id = (await readdir(join(root, "changes"))).find((name) => !name.startsWith("."))!;
+    const meta = await readFile(join(root, "changes", id, "meta.yaml"), "utf8");
+    expect(meta).toContain("clarify_intent");
+    expect(meta).toContain("clarify_tasks");
+    expect(meta).toMatch(/lean path/g);
+
+    const second = await mkdtemp(join(tmpdir(), "sdd-cli-skip-optional-2-"));
+    temps.push(second);
+    expect(runSdd(second, ["init", "--here", "--no-agent"]).status).toBe(0);
+    expect(
+      runSdd(second, ["new", "Second feature", "-w", "feature", "-y", "--no-agent"]).status,
+    ).toBe(0);
+    const skipped = runSdd(second, ["skip", "--optional", "-r", "batch", "--no-agent"]);
+    const skippedOut = skipped.stderr + skipped.stdout;
+    expect(skipped.status, skippedOut).toBe(0);
+    expect(skippedOut).toMatch(/Skipped optional stages: clarify_intent/);
+    const id2 = (await readdir(join(second, "changes"))).find((name) => !name.startsWith("."))!;
+    const meta2 = await readFile(join(second, "changes", id2, "meta.yaml"), "utf8");
+    const reasonCount = (meta2.match(/batch/g) ?? []).length;
+    expect(reasonCount).toBeGreaterThanOrEqual(4);
+  });
+
   it("sdd new without a TTY does not prompt (#9)", async () => {
     const root = await mkdtemp(join(tmpdir(), "sdd-cli-new-notty-"));
     temps.push(root);
