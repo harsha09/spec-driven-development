@@ -102,7 +102,9 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd next --allow-unchecked` | Advance anyway, and print the open-task counts | Override |
 | `sdd next --strict` | Stop on open tasks even when `.sdd/config.yaml` sets `policy.task_checks: warn` | CI |
 | `sdd next --force` | Bypass checks | Emergency only |
-| `sdd skip <stage> -r "…"` | Skip a stage | Not needed |
+| `sdd skip <stage> -r "…"` | Skip one stage | Not needed |
+| `sdd skip --optional -r "…"` | Skip every optional clarify/brainstorm stage (one audit line each) | Small change |
+| `sdd new "…" --skip-optional` | Create a change and skip optional stages (optional `-r` for the reason) | Same as above at start |
 | `sdd use <workflow>` | Switch path mid-flight | Scope changed |
 | `sdd gate approve\|waive\|fail` | Approve / waive / fail a stage gate | Enterprise gates |
 | `sdd gate status` | List required merge gates against the current HEAD. Exits 1 unless each is a fresh pass | Before merge |

@@ -108,5 +108,19 @@ describe("--no-agent exits after the change is saved (#191)", () => {
     const skippedOut = skipped.stderr + skipped.stdout;
     expect(skipped.status, `${skipped.signal ?? ""} ${skippedOut}`).toBe(0);
     expect(skippedOut).toMatch(/Skipped stage clarify_intent/);
+
+    const allOptional = runSdd(root, [
+      "skip",
+      "--optional",
+      "-r",
+      "not needed for this change",
+      "--no-agent",
+    ]);
+    const allOut = allOptional.stderr + allOptional.stdout;
+    expect(allOptional.status, `${allOptional.signal ?? ""} ${allOut}`).toBe(0);
+    expect(allOut).toMatch(/Skipped optional stages:/);
+    expect(allOut).toMatch(/brainstorm/);
+    expect(allOut).toMatch(/clarify_design/);
+    expect(allOut).toMatch(/clarify_tasks/);
   });
 });

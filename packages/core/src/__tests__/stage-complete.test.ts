@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "pathe";
 import { afterEach, describe, expect, it } from "vitest";
+import { incompleteArtifactReason } from "../artifacts.js";
 import {
   advanceStage,
   buildContext,
@@ -15,6 +16,7 @@ import {
   isSubstantiveArtifactContent,
   loadConfig,
   saveChangeMeta,
+  skipOptionalStages,
   skipStage,
 } from "../index.js";
 
@@ -194,5 +196,21 @@ Large exports — use streaming; timeout for >100k rows with a clear error.
     await skipStage(root, config, ctx.id, "clarify_design", "clear");
     const next = await advanceStage(root, config, ctx.id);
     expect(["tasks", "clarify_tasks", "implement"]).toContain(next.to);
+  });
+});
+
+describe("optional skip hint on incomplete artifacts", () => {
+  it("includes skip --optional only while optional stages remain", async () => {
+    const stub = "# Feature\n\n-\n";
+    expect(incompleteArtifactReason("feature.md", stub, { showOptionalSkipHint: true })).toMatch(
+      /skip --optional/,
+    );
+    expect(incompleteArtifactReason("feature.md", stub)).not.toMatch(/skip --optional/);
+
+    const { root, config, ctx } = await featureProject();
+    await skipOptionalStages(root, config, ctx.id, "not needed");
+    const check = await canLeaveStage(await buildContext(root, config, ctx.id), config);
+    expect(check.ok).toBe(false);
+    expect(check.errors.join("\n")).not.toMatch(/skip --optional/);
   });
 });

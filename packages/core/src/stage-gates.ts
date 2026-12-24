@@ -5,12 +5,19 @@ import { pathExists, readText } from "./fs.js";
 import { HUMAN_SIGNOFF_COMMAND, checkHumanSignoff } from "./role/signoff.js";
 import type { Config, Stage } from "./schemas.js";
 import { nowIso } from "./slug.js";
-import { activeStages, getStage, isStageSkipped, shouldAutoSkip } from "./workflow.js";
+import {
+  activeStages,
+  getStage,
+  isStageSkipped,
+  pendingOptionalStageIds,
+  shouldAutoSkip,
+} from "./workflow.js";
 
 async function checkRequiredArtifacts(
   changePath: string,
   stageId: string,
   artifacts: { path: string; required?: boolean }[],
+  showOptionalSkipHint = false,
 ): Promise<string[]> {
   const errors: string[] = [];
   for (const artifact of artifacts) {
@@ -24,11 +31,11 @@ async function checkRequiredArtifacts(
     }
     const target = join(changePath, artifact.path);
     if (!(await pathExists(target))) {
-      errors.push(incompleteArtifactReason(artifact.path, null)!);
+      errors.push(incompleteArtifactReason(artifact.path, null, { showOptionalSkipHint })!);
       continue;
     }
     const content = await readText(target);
-    const reason = incompleteArtifactReason(artifact.path, content);
+    const reason = incompleteArtifactReason(artifact.path, content, { showOptionalSkipHint });
     if (reason) {
       errors.push(`${reason} (stage ${stageId})`);
     }
@@ -90,7 +97,10 @@ export async function canLeaveStage(
   // Never leave an incomplete prior stage (e.g. landed on tasks with empty design)
   errors.push(...(await incompletePriorStageErrors(ctx)));
 
-  errors.push(...(await checkRequiredArtifacts(ctx.path, stage.id, stage.artifacts)));
+  const showOptionalSkipHint = pendingOptionalStageIds(ctx.workflow, ctx.meta).length > 0;
+  errors.push(
+    ...(await checkRequiredArtifacts(ctx.path, stage.id, stage.artifacts, showOptionalSkipHint)),
+  );
 
   const declared = stage.gate?.type ?? "soft";
   let effectiveGate = declared;

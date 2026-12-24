@@ -220,7 +220,7 @@ Open that file and replace the template with a few real sentences, for example:
   - How will you know it worked?
 
 Then run: sdd next
-Optional stages only: sdd skip <stage> -r "not needed" (stage intent)
+Optional stages only: sdd skip --optional -r "not needed"
 ```
 
 Intent is not an optional stage. Replace the file, then run `sdd next` again.

@@ -1063,7 +1063,7 @@ export function renderProtocolMd(
     "## Optional stages",
     "",
     "- Stages marked **optional** / kind `brainstorm` or `clarify` may be skipped:  ",
-    '  `sdd skip <stage_id> -r "not needed"`',
+    '  `sdd skip --optional -r "not needed"` (all optional stages) or `sdd skip <stage_id> -r "not needed"`',
     "- Do **not** invent a skip by jumping stages. `sdd next` blocks on empty required stubs (e.g. design.md).",
     "- If the tool falls back to an earlier stage, **complete that stage** before advancing again.",
     "",
