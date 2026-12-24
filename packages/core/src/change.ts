@@ -69,7 +69,12 @@ export {
   isHumanHardGate,
 } from "./stage-gates.js";
 export { formatStatus, buildAgentPrompt } from "./agent-handoff.js";
-export { isSubstantiveArtifactContent } from "./artifacts.js";
+export {
+  incompleteArtifactReason,
+  isSubstantiveArtifactContent,
+  newChangeArtifactExamples,
+} from "./artifacts.js";
+export type { IncompleteArtifactContext } from "./artifacts.js";
 
 export interface CreateChangeInput {
   projectRoot: string;

@@ -8,8 +8,22 @@ sdd keeps a short note in the project, so the reason for a change is a file you 
 
 | | |
 |---|---|
-| **Start here** | [First change](docs/tutorials/first-change.md) — one loop, about 10 minutes |
+| **Start here** | [First change](docs/tutorials/first-change.md) — hotfix loop, about 10 minutes · [Simple feature](docs/guides/simple-feature.md) — spec → plan → tasks → implement → verify |
 | **Docs site** | https://harsha09.github.io/spec-driven-development/ |
+
+### How feature stages map to files
+
+The `feature` workflow uses plain names in docs (`spec`, `plan`, …) that do not always match the stage id or filename. Use this table when you read `sdd status` or open files under `changes/<id>/`:
+
+| You mean | Stage id | File |
+|----------|----------|------|
+| Spec | `intent` | `feature.md` |
+| Plan | `design` | `design.md` |
+| Tasks | `tasks` | `tasks.md` |
+| Implement | `implement` | *(no artifact — edit application code)* |
+| Verify | `local_verify` | `local-test-plan.md` and `local-test-results.md` |
+
+Optional stages (`clarify_intent`, `brainstorm`, `clarify_design`, `clarify_tasks`) add clarify or brainstorm files when you need them; skip with `sdd skip <stage> -r "…"`.
 | **npm** | https://www.npmjs.com/package/@structured-vibe-coding/cli |
 | **Needs** | Node 20+ (24 recommended) · about 10 minutes for the first loop |
 

@@ -178,8 +178,9 @@ Next steps:
   3. Run sdd next  (or sdd agent to draft with AI)
 
 Example intent/feature body:
-  Empty list crashes the expenses page. Show an empty state instead of throwing.
-  Success: open expenses with zero rows — no error, empty state visible.
+  The list page throws when there are zero rows.
+  Show an empty state instead of throwing.
+  Success: open the page with no rows — empty state visible, no error.
 
 ℹ Handoff: .sdd/handoff.md
 ℹ No AI host configured (no-agent setup) — nothing launched. Add one: sdd agents install --ai copilot|claude|grok|ollama|kilo
@@ -212,15 +213,15 @@ That text passed `sdd next` on the check. An empty template does not.
 The template puts one `-` on its own line under Problem, Proposed change, Out of scope, and Local success check. If those `-` lines are still there, `sdd next --no-agent` exits 1:
 
 ```text
- ERROR  Required artifact still incomplete (looks like empty template/stub): intent.md
+ ERROR  Required artifact still incomplete (looks like empty template/stub) — stage "intent", file intent.md
 
-Open that file and replace the template with a few real sentences, for example:
+Open intent.md and replace the template with a few real sentences, for example:
   - What is broken or missing?
   - What will you change?
   - How will you know it worked?
 
 Then run: sdd next
-Optional stages only: sdd skip <stage> -r "not needed" (stage intent)
+Optional stages only: sdd skip <stage> -r "not needed"
 ```
 
 Intent is not an optional stage. Replace the file, then run `sdd next` again.

@@ -24,13 +24,13 @@ async function checkRequiredArtifacts(
     }
     const target = join(changePath, artifact.path);
     if (!(await pathExists(target))) {
-      errors.push(incompleteArtifactReason(artifact.path, null)!);
+      errors.push(incompleteArtifactReason({ stageId, artifactPath: artifact.path }, null)!);
       continue;
     }
     const content = await readText(target);
-    const reason = incompleteArtifactReason(artifact.path, content);
+    const reason = incompleteArtifactReason({ stageId, artifactPath: artifact.path }, content);
     if (reason) {
-      errors.push(`${reason} (stage ${stageId})`);
+      errors.push(reason);
     }
   }
   return errors;

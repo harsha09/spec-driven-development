@@ -203,22 +203,111 @@ export function headingsFilled(content: string, headings: string[]): boolean {
   return true;
 }
 
-export function incompleteArtifactReason(path: string, content: string | null): string | null {
+export type IncompleteArtifactContext = {
+  stageId: string;
+  artifactPath: string;
+};
+
+function artifactHintBullets(stageId: string, artifactPath: string): string[] {
+  switch (artifactPath) {
+    case "feature.md":
+      return [
+        "Who needs this and what problem does it solve?",
+        "What is in scope and what is out of scope?",
+        "How will you know the feature succeeded?",
+      ];
+    case "design.md":
+      return [
+        "Which approach did you choose and why?",
+        "Which components or modules will change?",
+        "What risks remain and how will you mitigate them?",
+      ];
+    case "tasks.md":
+      return [
+        "Break the design into concrete, checkable tasks.",
+        "Order tasks so each step is small and testable.",
+      ];
+    case "local-test-plan.md":
+      return [
+        "List the cases you will run locally (happy path and important edge cases).",
+        "Note environment, seed data, and how to reproduce each case.",
+      ];
+    case "local-test-results.md":
+      return [
+        "Record what you ran and whether each case passed or failed.",
+        "Note waivers or follow-ups for anything not covered.",
+      ];
+    case "intent.md":
+      return [
+        "What is broken or missing?",
+        "What will you change?",
+        "How will you know it worked?",
+      ];
+    default:
+      return [
+        "Replace template placeholders with real sentences for this stage.",
+        `Fill in ${artifactPath} for stage "${stageId}".`,
+      ];
+  }
+}
+
+/** Dim example lines printed after `sdd new` for the first required artifact. */
+export function newChangeArtifactExamples(
+  artifactPath: string,
+): { label: string; lines: string[] } | null {
+  switch (artifactPath) {
+    case "feature.md":
+      return {
+        label: "Example feature.md body:",
+        lines: [
+          "Users need to download the current report as CSV for offline analysis.",
+          "Success: export completes for large result sets without timeout.",
+        ],
+      };
+    case "intent.md":
+      return {
+        label: "Example intent.md body:",
+        lines: [
+          "The list page throws when there are zero rows.",
+          "Show an empty state instead of throwing.",
+          "Success: open the page with no rows — empty state visible, no error.",
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
+function formatIncompleteArtifactMessage(
+  ctx: IncompleteArtifactContext,
+  content: string | null,
+): string {
+  const { stageId, artifactPath } = ctx;
+  const loc = `stage "${stageId}", file ${artifactPath}`;
   if (content == null) {
-    return `Missing required artifact: ${path}`;
+    return `Missing required artifact (${loc})`;
+  }
+  const hints = artifactHintBullets(stageId, artifactPath).map((line) => `  - ${line}`);
+  return [
+    `Required artifact still incomplete (looks like empty template/stub) — ${loc}`,
+    ``,
+    `Open ${artifactPath} and replace the template with a few real sentences, for example:`,
+    ...hints,
+    ``,
+    `Then run: sdd next`,
+    `Optional stages only: sdd skip <stage> -r "not needed"`,
+  ].join("\n");
+}
+
+export function incompleteArtifactReason(
+  ctx: IncompleteArtifactContext,
+  content: string | null,
+): string | null {
+  if (content == null) {
+    return formatIncompleteArtifactMessage(ctx, null);
   }
   if (!isSubstantiveArtifactContent(content)) {
-    return [
-      `Required artifact still incomplete (looks like empty template/stub): ${path}`,
-      ``,
-      `Open that file and replace the template with a few real sentences, for example:`,
-      `  - What is broken or missing?`,
-      `  - What will you change?`,
-      `  - How will you know it worked?`,
-      ``,
-      `Then run: sdd next`,
-      `Optional stages only: sdd skip <stage> -r "not needed"`,
-    ].join("\n");
+    return formatIncompleteArtifactMessage(ctx, content);
   }
   return null;
 }
