@@ -94,6 +94,7 @@ import { branchCmd, graphCmd, prCmd } from "./story-cmd.js";
 import { enforceTaskProgress } from "./task-guard.js";
 import { teamCmd } from "./team-cmd.js";
 import { templatesCmd } from "./templates-cmd.js";
+import { upgradeCmd } from "./upgrade-cmd.js";
 import { pinInstallCommand } from "./version-report.js";
 import { SDD_VERSION } from "./version.js";
 
@@ -2140,6 +2141,7 @@ export const commands = {
   complete,
   workflows,
   templates: templatesCmd,
+  upgrade: upgradeCmd,
   agent,
   agents,
   role: roleCmd,

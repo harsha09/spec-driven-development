@@ -85,7 +85,11 @@ describe("collectTemplateStatus", () => {
     await writeFile(join(root, projectRelative), stale);
     const manifestPath = join(root, ".sdd/.generated.json");
     const manifest = await loadGeneratedManifest(manifestPath);
-    manifest.files[projectRelative] = staleHash;
+    manifest.files[projectRelative] = {
+      hash: staleHash,
+      baseHash: staleHash,
+      sddVersion: "0.0.0-test",
+    };
     await saveGeneratedManifest(manifestPath, manifest);
     const report = await collectTemplateStatus(root);
     const row = report.files.find((f) => f.path === projectRelative);
@@ -114,7 +118,7 @@ describe("collectTemplateStatus", () => {
     expect(created.exitCode).toBe(0);
     const path = ".sdd/roles/checker.md";
     const manifest = await loadGeneratedManifest(join(root, ".sdd/.generated.json"));
-    expect(manifest.files[path]).toBe(contentHash(await readFile(join(root, path), "utf8")));
+    expect(manifest.files[path]?.hash).toBe(contentHash(await readFile(join(root, path), "utf8")));
     const fresh = await collectTemplateStatus(root);
     expect(fresh.files.find((f) => f.path === path)?.state).toBe("stock");
 
