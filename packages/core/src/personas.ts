@@ -130,7 +130,7 @@ export function parseMarkdownTables(text: string): Array<{ headers: string[]; ro
       continue;
     }
     const divider = lines[index + 1];
-    if (!divider || !/^\s*\|?[\s:-]+\|/.test(divider)) {
+    if (!divider || !isMarkdownTableDivider(divider)) {
       index++;
       continue;
     }
@@ -147,8 +147,33 @@ export function parseMarkdownTables(text: string): Array<{ headers: string[]; ro
 }
 
 function splitTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
   return trimmed.split("|").map((cell) => cell.trim());
+}
+
+/** GFM-style separator row: each cell is only spaces, colons, and dashes (with at least one dash). */
+function isMarkdownTableDivider(line: string): boolean {
+  if (!line.includes("|")) return false;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return false;
+  return cells.every(isDividerTableCell);
+}
+
+function isDividerTableCell(cell: string): boolean {
+  if (!cell.length) return false;
+  let hasDash = false;
+  for (let at = 0; at < cell.length; at++) {
+    const code = cell.charCodeAt(at);
+    if (code === 45) {
+      hasDash = true;
+      continue;
+    }
+    if (code === 58 || code === 32 || code === 9) continue;
+    return false;
+  }
+  return hasDash;
 }
 
 function tableColumnIndex(headers: string[], name: string): number {
