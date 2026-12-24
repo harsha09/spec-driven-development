@@ -202,10 +202,14 @@ Large exports — use streaming; timeout for >100k rows with a clear error.
 describe("optional skip hint on incomplete artifacts", () => {
   it("includes skip --optional only while optional stages remain", async () => {
     const stub = "# Feature\n\n-\n";
-    expect(incompleteArtifactReason("feature.md", stub, { showOptionalSkipHint: true })).toMatch(
-      /skip --optional/,
-    );
-    expect(incompleteArtifactReason("feature.md", stub)).not.toMatch(/skip --optional/);
+    expect(
+      incompleteArtifactReason({ stageId: "intent", artifactPath: "feature.md" }, stub, {
+        showOptionalSkipHint: true,
+      }),
+    ).toMatch(/skip --optional/);
+    expect(
+      incompleteArtifactReason({ stageId: "intent", artifactPath: "feature.md" }, stub),
+    ).not.toMatch(/skip --optional/);
 
     const { root, config, ctx } = await featureProject();
     await skipOptionalStages(root, config, ctx.id, "not needed");

@@ -17,6 +17,24 @@ Brand-new product from a one-liner? → [Greenfield](./greenfield), then come ba
 
 ---
 
+## How stages map to files
+
+CLI stage names and everyday words (`spec`, `plan`, …) do not always match filenames. For workflow `feature`:
+
+| You mean | Stage id | File |
+|----------|----------|------|
+| Spec | `intent` | `feature.md` |
+| Plan | `design` | `design.md` |
+| Tasks | `tasks` | `tasks.md` |
+| Implement | `implement` | *(no artifact — edit application code)* |
+| Verify | `local_verify` | `local-test-plan.md` and `local-test-results.md` |
+
+Optional stages before or after the required steps write `clarify-*.md` or `brainstorm.md` when you need them. Skip any optional stage with `sdd skip <stage> -r "…"` while you are still on an earlier stage.
+
+When `sdd next` blocks on an empty template, the error names the **stage id** and **file** you must edit, with hints that match that file (not the hotfix wording).
+
+---
+
 ## 1. One-time setup
 
 ```bash

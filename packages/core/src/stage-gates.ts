@@ -31,13 +31,19 @@ async function checkRequiredArtifacts(
     }
     const target = join(changePath, artifact.path);
     if (!(await pathExists(target))) {
-      errors.push(incompleteArtifactReason(artifact.path, null, { showOptionalSkipHint })!);
+      errors.push(
+        incompleteArtifactReason({ stageId, artifactPath: artifact.path }, null, {
+          showOptionalSkipHint,
+        })!,
+      );
       continue;
     }
     const content = await readText(target);
-    const reason = incompleteArtifactReason(artifact.path, content, { showOptionalSkipHint });
+    const reason = incompleteArtifactReason({ stageId, artifactPath: artifact.path }, content, {
+      showOptionalSkipHint,
+    });
     if (reason) {
-      errors.push(`${reason} (stage ${stageId})`);
+      errors.push(reason);
     }
   }
   return errors;

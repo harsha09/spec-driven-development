@@ -56,7 +56,7 @@ function isInstructionalLine(line: string): boolean {
   if (!text) return true;
   if (PLACEHOLDER_WORD.test(text)) return true;
   if (/^[-–—_.*\s]+$/.test(text)) return true;
-  if (/^\{\{[^}]+\}\}$/.test(text)) return true;
+  if (isWholeLineMustachePlaceholder(text)) return true;
   if (/^<[^>\n]+>$/.test(text)) return true;
   if (/^<!--/.test(text)) return true;
   if (/^[^:]{1,48}:\s*$/.test(text)) return true;
@@ -102,9 +102,66 @@ function isInstructionalLine(line: string): boolean {
   return false;
 }
 
+const HTML_COMMENT_OPEN = "<!--";
+const HTML_COMMENT_CLOSE = "-->";
+const MUSTACHE_OPEN = "{{";
+const MUSTACHE_CLOSE = "}}";
+
+/** True when the whole line is a single `{{ … }}` placeholder (linear scan). */
+function isWholeLineMustachePlaceholder(text: string): boolean {
+  if (!text.startsWith(MUSTACHE_OPEN)) return false;
+  const end = text.indexOf(MUSTACHE_CLOSE, MUSTACHE_OPEN.length);
+  if (end === -1) return false;
+  return end + MUSTACHE_CLOSE.length === text.length;
+}
+
+/** Remove closed `{{ … }}` spans in linear time (no regex on library input). */
+export function stripMustachePlaceholders(content: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf(MUSTACHE_OPEN, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    out += content.slice(cursor, start);
+    const closeSearch = start + MUSTACHE_OPEN.length;
+    const end = content.indexOf(MUSTACHE_CLOSE, closeSearch);
+    if (end === -1) {
+      out += content.slice(start);
+      break;
+    }
+    cursor = end + MUSTACHE_CLOSE.length;
+  }
+  return out;
+}
+
+/** Remove closed HTML comments in linear time (no regex on library input). */
+export function stripHtmlComments(content: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf(HTML_COMMENT_OPEN, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    out += content.slice(cursor, start);
+    const closeSearch = start + HTML_COMMENT_OPEN.length;
+    const end = content.indexOf(HTML_COMMENT_CLOSE, closeSearch);
+    if (end === -1) {
+      out += content.slice(start);
+      break;
+    }
+    cursor = end + HTML_COMMENT_CLOSE.length;
+  }
+  return out;
+}
+
 /** Strip comments/headings/empty bullets/instructional template prose; require real prose. */
 export function isSubstantiveArtifactContent(content: string): boolean {
-  const withoutComments = content.replace(/<!--[\s\S]*?-->/g, "");
+  const withoutComments = stripHtmlComments(content);
   const rawLines = withoutComments.split(/\r?\n/);
   const lines: string[] = [];
   for (let i = 0; i < rawLines.length; i++) {
@@ -131,9 +188,9 @@ export function isSubstantiveArtifactContent(content: string): boolean {
   if (stripped.length < 48) return false;
 
   // Reject if almost only dashes/placeholders
-  const meaningful = stripped
+  const withoutPlaceholders = stripMustachePlaceholders(stripped);
+  const meaningful = withoutPlaceholders
     .replace(/[-–—_.\s|#*`]/g, "")
-    .replace(/\{\{[^}]*\}\}/g, "")
     .replace(/\b(TBD|TODO|N\/A|none|n\/a)\b/gi, "");
   return meaningful.length >= 32;
 }
@@ -203,29 +260,120 @@ export function headingsFilled(content: string, headings: string[]): boolean {
   return true;
 }
 
-export function incompleteArtifactReason(
-  path: string,
+export type IncompleteArtifactContext = {
+  stageId: string;
+  artifactPath: string;
+};
+
+export type IncompleteArtifactOptions = {
+  showOptionalSkipHint?: boolean;
+};
+
+function artifactHintBullets(stageId: string, artifactPath: string): string[] {
+  switch (artifactPath) {
+    case "feature.md":
+      return [
+        "Who needs this and what problem does it solve?",
+        "What is in scope and what is out of scope?",
+        "How will you know the feature succeeded?",
+      ];
+    case "design.md":
+      return [
+        "Which approach did you choose and why?",
+        "Which components or modules will change?",
+        "What risks remain and how will you mitigate them?",
+      ];
+    case "tasks.md":
+      return [
+        "Break the design into concrete, checkable tasks.",
+        "Order tasks so each step is small and testable.",
+      ];
+    case "local-test-plan.md":
+      return [
+        "List the cases you will run locally (happy path and important edge cases).",
+        "Note environment, seed data, and how to reproduce each case.",
+      ];
+    case "local-test-results.md":
+      return [
+        "Record what you ran and whether each case passed or failed.",
+        "Note waivers or follow-ups for anything not covered.",
+      ];
+    case "intent.md":
+      return [
+        "What is broken or missing?",
+        "What will you change?",
+        "How will you know it worked?",
+      ];
+    default:
+      return [
+        "Replace template placeholders with real sentences for this stage.",
+        `Fill in ${artifactPath} for stage "${stageId}".`,
+      ];
+  }
+}
+
+/** Dim example lines printed after `sdd new` for the first required artifact. */
+export function newChangeArtifactExamples(
+  artifactPath: string,
+): { label: string; lines: string[] } | null {
+  switch (artifactPath) {
+    case "feature.md":
+      return {
+        label: "Example feature.md body",
+        lines: [
+          "Users need to download the current report as CSV for offline analysis.",
+          "Success: export completes for large result sets without timeout.",
+        ],
+      };
+    case "intent.md":
+      return {
+        label: "Example intent.md body",
+        lines: [
+          "The list page throws when there are zero rows.",
+          "Show an empty state instead of throwing.",
+          "Success: open the page with no rows — empty state visible, no error.",
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
+function formatIncompleteArtifactMessage(
+  ctx: IncompleteArtifactContext,
   content: string | null,
-  options?: { showOptionalSkipHint?: boolean },
+  options?: IncompleteArtifactOptions,
+): string {
+  const { stageId, artifactPath } = ctx;
+  const loc = `stage "${stageId}", file ${artifactPath}`;
+  if (content == null) {
+    return `Missing required artifact (${loc})`;
+  }
+  const hints = artifactHintBullets(stageId, artifactPath).map((line) => `  - ${line}`);
+  const lines = [
+    `Required artifact still incomplete (looks like empty template/stub) — ${loc}`,
+    ``,
+    `Open ${artifactPath} and replace the template with a few real sentences, for example:`,
+    ...hints,
+    ``,
+    `Then run: sdd next`,
+  ];
+  if (options?.showOptionalSkipHint) {
+    lines.push(`Optional stages only: sdd skip --optional -r "not needed"`);
+  }
+  return lines.join("\n");
+}
+
+export function incompleteArtifactReason(
+  ctx: IncompleteArtifactContext,
+  content: string | null,
+  options?: IncompleteArtifactOptions,
 ): string | null {
   if (content == null) {
-    return `Missing required artifact: ${path}`;
+    return formatIncompleteArtifactMessage(ctx, null);
   }
   if (!isSubstantiveArtifactContent(content)) {
-    const lines = [
-      `Required artifact still incomplete (looks like empty template/stub): ${path}`,
-      ``,
-      `Open that file and replace the template with a few real sentences, for example:`,
-      `  - What is broken or missing?`,
-      `  - What will you change?`,
-      `  - How will you know it worked?`,
-      ``,
-      `Then run: sdd next`,
-    ];
-    if (options?.showOptionalSkipHint) {
-      lines.push(`Optional stages only: sdd skip --optional -r "not needed"`);
-    }
-    return lines.join("\n");
+    return formatIncompleteArtifactMessage(ctx, content, options);
   }
   return null;
 }

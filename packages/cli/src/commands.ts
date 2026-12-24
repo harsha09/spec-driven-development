@@ -38,6 +38,7 @@ import {
   mergeChange,
   missingBundledWorkflows,
   modelFromEnv,
+  newChangeArtifactExamples,
   parseIntegration,
   parseSetupStep,
   parseStoryDraft,
@@ -361,22 +362,20 @@ const newCmd = defineCommand({
         consola.log(pc.bold("Next steps:"));
         consola.log(`  1. Open ${pc.cyan(`${ctx.displayPath}/${firstArt.path}`)}`);
         consola.log(
-          `  2. Replace the template with real sentences (what’s wrong, what you’ll do, how you’ll know it worked)`,
+          `  2. Replace the template with real sentences for stage ${pc.cyan(ctx.meta.stage)}`,
         );
         consola.log(
           `  3. Run ${pc.cyan("sdd next")}  (or ${pc.cyan("sdd agent")} to draft with AI)`,
         );
         consola.log("");
-        consola.log(pc.dim("Example intent/feature body:"));
-        consola.log(
-          pc.dim(
-            "  Empty list crashes the expenses page. Show an empty state instead of throwing.",
-          ),
-        );
-        consola.log(
-          pc.dim("  Success: open expenses with zero rows — no error, empty state visible."),
-        );
-        consola.log("");
+        const example = newChangeArtifactExamples(firstArt.path);
+        if (example) {
+          consola.log(pc.dim(`${example.label}:`));
+          for (const line of example.lines) {
+            consola.log(pc.dim(`  ${line}`));
+          }
+          consola.log("");
+        }
       }
 
       const launch = await launchConfiguredAgent({
