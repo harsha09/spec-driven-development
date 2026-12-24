@@ -61,9 +61,11 @@ import {
   storyIdTaken,
   switchWorkflow,
   unconfirmedClarifyLine,
+  workflowHasSkippableOptionalStages,
   writeAgentHandoff,
   writeRefineBrief,
 } from "@structured-vibe-coding/core";
+import type { Workflow } from "@structured-vibe-coding/core";
 /**
  * All citty command definitions (kept out of index.ts for maintainability).
  */
@@ -100,6 +102,19 @@ function displayRepoPath(projectRoot: string, absolutePath: string): string {
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return absolutePath;
   return rel.split(sep).join("/");
 }
+
+function reportOptionalSkipBatch(workflow: Workflow, skippedStageIds: string[]): void {
+  if (!workflowHasSkippableOptionalStages(workflow)) {
+    consola.info("No optional stages in this workflow.");
+    return;
+  }
+  if (!skippedStageIds.length) {
+    consola.info("No optional stages left to skip.");
+    return;
+  }
+  consola.success(`Skipped optional stages: ${skippedStageIds.join(", ")}`);
+}
+
 import { syncCmd } from "./sync-cmd.js";
 
 const init = defineCommand({
@@ -291,6 +306,29 @@ const newCmd = defineCommand({
         }
       }
 
+      const skipOptionalAtCreate = args["skip-optional"];
+      const reasonArg = typeof args.reason === "string" ? args.reason.trim() : "";
+      if (reasonArg && !skipOptionalAtCreate) {
+        consola.warn(
+          pc.yellow(
+            "Ignoring -r/--reason on sdd new; pass --skip-optional to skip optional stages at create.",
+          ),
+        );
+      }
+
+      let optionalSkipReason = "";
+      if (skipOptionalAtCreate) {
+        if (!config.per_change.allow_skip) {
+          consola.error("Skipping stages is disabled in .sdd/config.yaml (per_change.allow_skip).");
+          process.exit(1);
+        }
+        optionalSkipReason = reasonArg || "optional stages not needed";
+        if (config.per_change.require_reason_on_skip && !optionalSkipReason) {
+          consola.error('A reason is required: sdd new --skip-optional -r "…"');
+          process.exit(1);
+        }
+      }
+
       let ctx = await createChange({
         projectRoot: root,
         config,
@@ -303,19 +341,13 @@ const newCmd = defineCommand({
         depends: parsed.draft.depends,
       });
 
-      if (args["skip-optional"]) {
-        const optionalReason =
-          typeof args.reason === "string" && args.reason.trim()
-            ? args.reason.trim()
-            : "optional stages not needed";
-        const skipped = await skipOptionalStages(root, config, ctx.id, optionalReason);
-        ctx = skipped.ctx;
-        if (skipped.skippedStageIds.length) {
-          consola.success(`Skipped optional stages: ${skipped.skippedStageIds.join(", ")}`);
-        }
-      }
-
       consola.success(`Created change ${pc.cyan(ctx.id)}`);
+
+      if (skipOptionalAtCreate) {
+        const skipped = await skipOptionalStages(root, config, ctx.id, optionalSkipReason);
+        ctx = skipped.ctx;
+        reportOptionalSkipBatch(ctx.workflow, skipped.skippedStageIds);
+      }
       consola.log(`Workflow: ${ctx.meta.workflow}`);
       consola.log(`Stage:    ${ctx.meta.stage}`);
       consola.log(`Path:     ${ctx.displayPath}`);
@@ -534,16 +566,12 @@ const skip = defineCommand({
           consola.error("Pass either a stage id or --optional, not both.");
           process.exit(1);
         }
-        if (!reason) {
+        if (config.per_change.require_reason_on_skip && !reason) {
           consola.error('A reason is required: sdd skip --optional -r "…"');
           process.exit(1);
         }
         const result = await skipOptionalStages(root, config, id, reason);
-        if (!result.skippedStageIds.length) {
-          consola.info("No optional stages left to skip.");
-        } else {
-          consola.success(`Skipped optional stages: ${result.skippedStageIds.join(", ")}`);
-        }
+        reportOptionalSkipBatch(result.ctx.workflow, result.skippedStageIds);
         consola.log(formatStatus(result.ctx));
         consola.log("");
         const launch = await launchConfiguredAgent({
@@ -564,7 +592,7 @@ const skip = defineCommand({
         consola.error('Stage id is required, or use sdd skip --optional -r "…"');
         process.exit(1);
       }
-      if (!reason) {
+      if (config.per_change.require_reason_on_skip && !reason) {
         consola.error(`A reason is required: sdd skip ${stageArg} -r "…"`);
         process.exit(1);
       }

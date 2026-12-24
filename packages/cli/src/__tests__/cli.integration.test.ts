@@ -569,6 +569,10 @@ stages:
     const createdOut = created.stderr + created.stdout;
     expect(created.status, createdOut).toBe(0);
     expect(createdOut).toMatch(/Skipped optional stages:/);
+    const createdIdx = createdOut.indexOf("Created change");
+    const skippedIdx = createdOut.indexOf("Skipped optional stages");
+    expect(createdIdx).toBeGreaterThanOrEqual(0);
+    expect(skippedIdx).toBeGreaterThan(createdIdx);
 
     const id = (await readdir(join(root, "changes"))).find((name) => !name.startsWith("."))!;
     const meta = await readFile(join(root, "changes", id, "meta.yaml"), "utf8");
@@ -590,6 +594,87 @@ stages:
     const meta2 = await readFile(join(second, "changes", id2, "meta.yaml"), "utf8");
     const reasonCount = (meta2.match(/batch/g) ?? []).length;
     expect(reasonCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it("sdd new --skip-optional DX: preflight, warnings, and empty workflows", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-skip-optional-dx-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    const configPath = join(root, ".sdd/config.yaml");
+    const configText = (await readFile(configPath, "utf8")).replace(
+      /^(\s*)allow_skip: true$/m,
+      "$1allow_skip: false",
+    );
+    await writeFile(configPath, configText);
+
+    const blocked = runSdd(root, [
+      "new",
+      "Blocked",
+      "-w",
+      "feature",
+      "-y",
+      "--skip-optional",
+      "--no-agent",
+    ]);
+    const blockedOut = blocked.stderr + blocked.stdout;
+    expect(blocked.status, blockedOut).toBe(1);
+    expect(blockedOut).toMatch(/allow_skip/);
+    expect((await readdir(join(root, "changes"))).filter((n) => !n.startsWith("."))).toHaveLength(
+      0,
+    );
+
+    await writeFile(
+      configPath,
+      configText.replace(/^(\s*)allow_skip: false$/m, "$1allow_skip: true"),
+    );
+    const ok = runSdd(root, ["new", "After unblock", "-w", "feature", "-y", "--no-agent"]);
+    expect(ok.status, ok.stderr + ok.stdout).toBe(0);
+
+    const warned = runSdd(root, [
+      "new",
+      "Warn on reason",
+      "-w",
+      "feature",
+      "-y",
+      "-r",
+      "orphan reason",
+      "--no-agent",
+    ]);
+    const warnedOut = warned.stderr + warned.stdout;
+    expect(warned.status, warnedOut).toBe(0);
+    expect(warnedOut).toMatch(/Ignoring -r/);
+
+    const hotfix = runSdd(root, [
+      "new",
+      "Tiny fix",
+      "-w",
+      "hotfix",
+      "-y",
+      "--skip-optional",
+      "--no-agent",
+    ]);
+    const hotfixOut = hotfix.stderr + hotfix.stdout;
+    expect(hotfix.status, hotfixOut).toBe(0);
+    expect(hotfixOut).toMatch(/No optional stages in this workflow/);
+
+    const noHint = runSdd(root, [
+      "new",
+      "No skip hint",
+      "-w",
+      "feature",
+      "-y",
+      "--skip-optional",
+      "-r",
+      "all optional gone",
+      "--no-agent",
+    ]);
+    const noHintOut = noHint.stderr + noHint.stdout;
+    expect(noHint.status, noHintOut).toBe(0);
+    const blockedNext = runSdd(root, ["next", "--no-agent"]);
+    const blockedNextOut = blockedNext.stderr + blockedNext.stdout;
+    expect(blockedNext.status, blockedNextOut).toBe(1);
+    expect(blockedNextOut).toMatch(/feature\.md/);
+    expect(blockedNextOut).not.toMatch(/skip --optional/);
   });
 
   it("sdd new without a TTY does not prompt (#9)", async () => {

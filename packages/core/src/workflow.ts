@@ -177,9 +177,17 @@ export function isOptionalStage(stage: Stage): boolean {
   return Boolean(stage.optional || stage.kind === "clarify" || stage.kind === "brainstorm");
 }
 
-/** Skippable optional stage ids for this change that are not already skipped. */
+/** Whether the workflow defines any skippable clarify/brainstorm-style stages. */
+export function workflowHasSkippableOptionalStages(workflow: Workflow): boolean {
+  return workflow.stages.some((s) => s.skippable && isOptionalStage(s));
+}
+
+/** Skippable optional stage ids from the current stage forward that are not already skipped. */
 export function pendingOptionalStageIds(workflow: Workflow, meta: ChangeMeta): string[] {
-  return resolveStages(workflow, meta)
+  const stages = resolveStages(workflow, meta);
+  const idx = stages.findIndex((s) => s.id === meta.stage);
+  const remaining = idx >= 0 ? stages.slice(idx) : stages;
+  return remaining
     .filter((s) => s.skippable && isOptionalStage(s) && !isStageSkipped(meta, s.id))
     .map((s) => s.id);
 }

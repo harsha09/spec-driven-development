@@ -203,12 +203,16 @@ export function headingsFilled(content: string, headings: string[]): boolean {
   return true;
 }
 
-export function incompleteArtifactReason(path: string, content: string | null): string | null {
+export function incompleteArtifactReason(
+  path: string,
+  content: string | null,
+  options?: { showOptionalSkipHint?: boolean },
+): string | null {
   if (content == null) {
     return `Missing required artifact: ${path}`;
   }
   if (!isSubstantiveArtifactContent(content)) {
-    return [
+    const lines = [
       `Required artifact still incomplete (looks like empty template/stub): ${path}`,
       ``,
       `Open that file and replace the template with a few real sentences, for example:`,
@@ -217,8 +221,11 @@ export function incompleteArtifactReason(path: string, content: string | null): 
       `  - How will you know it worked?`,
       ``,
       `Then run: sdd next`,
-      `Optional stages only: sdd skip --optional -r "not needed"`,
-    ].join("\n");
+    ];
+    if (options?.showOptionalSkipHint) {
+      lines.push(`Optional stages only: sdd skip --optional -r "not needed"`);
+    }
+    return lines.join("\n");
   }
   return null;
 }

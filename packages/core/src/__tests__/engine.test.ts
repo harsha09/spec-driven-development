@@ -119,6 +119,31 @@ describe("change lifecycle", () => {
     expect(again.skippedStageIds).toEqual([]);
   });
 
+  it("pendingOptionalStageIds does not retroactively skip optional stages before the pointer", async () => {
+    const root = await tempProject();
+    const config = await loadConfig(root);
+    const workflow = await loadWorkflow(root, "feature");
+    const ctx = await createChange({
+      projectRoot: root,
+      config,
+      title: "Add export",
+      workflowName: "feature",
+    });
+
+    const atDesign = { ...ctx.meta, stage: "design" };
+    const pending = pendingOptionalStageIds(workflow, atDesign);
+    expect(pending).toEqual(["clarify_design", "clarify_tasks"]);
+    expect(pending).not.toContain("clarify_intent");
+    expect(pending).not.toContain("brainstorm");
+
+    const { saveChangeMeta } = await import("../change-context.js");
+    await saveChangeMeta(root, config, atDesign);
+    const fromDesign = await skipOptionalStages(root, config, ctx.id, "batch");
+    expect(fromDesign.skippedStageIds).toEqual(["clarify_design", "clarify_tasks"]);
+    expect(fromDesign.ctx.meta.overrides.skip_stages).not.toContain("clarify_intent");
+    expect(fromDesign.ctx.meta.overrides.skip_stages).not.toContain("brainstorm");
+  });
+
   it("skipOptionalStages advances when the current stage is optional", async () => {
     const root = await tempProject();
     const config = await loadConfig(root);

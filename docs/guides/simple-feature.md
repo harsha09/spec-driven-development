@@ -33,6 +33,8 @@ On a terminal, press Enter through `sdd setup`. It writes planner, architect, an
 
 ```bash
 sdd new "Add CSV export for reports" -w feature -y
+# or skip optional clarify/brainstorm stages at create:
+sdd new "Add CSV export for reports" -w feature -y --skip-optional -r "lean path"
 ```
 
 The title can also recommend a workflow if you omit `-w feature`.
