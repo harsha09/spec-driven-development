@@ -1,5 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { incompleteArtifactReason, newChangeArtifactExamples } from "../artifacts.js";
+import {
+  incompleteArtifactReason,
+  isSubstantiveArtifactContent,
+  newChangeArtifactExamples,
+  stripHtmlComments,
+} from "../artifacts.js";
+
+describe("stripHtmlComments", () => {
+  it("removes closed comments and leaves unclosed <!-- tails", () => {
+    expect(stripHtmlComments("a<!--x-->b")).toBe("ab");
+    expect(stripHtmlComments("<!--one--><!--two-->rest")).toBe("rest");
+    const manyOpens = `pre${"<!--".repeat(500)}tail`;
+    expect(stripHtmlComments(manyOpens)).toBe(manyOpens);
+    expect(stripHtmlComments("<!-- closed --> ok")).toBe(" ok");
+  });
+
+  it("does not confuse nested-looking opens inside a closed comment", () => {
+    expect(stripHtmlComments("<!-- outer <!-- inner --> after -->")).toBe(" after -->");
+  });
+});
+
+describe("isSubstantiveArtifactContent", () => {
+  it("treats template hidden in html comments as non-substantive", () => {
+    expect(isSubstantiveArtifactContent("<!-- todo -->\n# X\n\n- TBD\n")).toBe(false);
+  });
+
+  it("handles many repeated <!-- without hanging", () => {
+    const prefix =
+      "# Feature\n\nUsers need CSV export for filtered report rows with streaming for large sets.\n";
+    const noise = "<!--".repeat(2_000);
+    expect(isSubstantiveArtifactContent(`${noise}\n${prefix}`)).toBe(true);
+  });
+});
 
 describe("incompleteArtifactReason", () => {
   it("names stage and file for a missing artifact", () => {

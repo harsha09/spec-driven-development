@@ -102,9 +102,34 @@ function isInstructionalLine(line: string): boolean {
   return false;
 }
 
+const HTML_COMMENT_OPEN = "<!--";
+const HTML_COMMENT_CLOSE = "-->";
+
+/** Remove closed HTML comments in linear time (no regex on library input). */
+export function stripHtmlComments(content: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf(HTML_COMMENT_OPEN, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    out += content.slice(cursor, start);
+    const closeSearch = start + HTML_COMMENT_OPEN.length;
+    const end = content.indexOf(HTML_COMMENT_CLOSE, closeSearch);
+    if (end === -1) {
+      out += content.slice(start);
+      break;
+    }
+    cursor = end + HTML_COMMENT_CLOSE.length;
+  }
+  return out;
+}
+
 /** Strip comments/headings/empty bullets/instructional template prose; require real prose. */
 export function isSubstantiveArtifactContent(content: string): boolean {
-  const withoutComments = content.replace(/<!--[\s\S]*?-->/g, "");
+  const withoutComments = stripHtmlComments(content);
   const rawLines = withoutComments.split(/\r?\n/);
   const lines: string[] = [];
   for (let i = 0; i < rawLines.length; i++) {
