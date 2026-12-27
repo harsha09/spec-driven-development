@@ -1,11 +1,9 @@
 import { lstat } from "node:fs/promises";
 import { join } from "pathe";
-import { parse as parseYaml } from "yaml";
-import { defaultTeamsDir, defaultTemplatesDir, defaultWorkflowsDir } from "./defaults.js";
 import { listDirs, listFiles, pathExists, readText } from "./fs.js";
-import { contentHash, loadGeneratedManifest } from "./generated.js";
+import { contentHash, loadGeneratedManifest, manifestFileHash } from "./generated.js";
 import { sddRoot } from "./paths.js";
-import { listTeamTemplates } from "./role/team.js";
+import { loadShippedDefaults } from "./shipped-defaults.js";
 
 export type GeneratedFileKind = "workflow" | "template" | "role";
 
@@ -50,75 +48,9 @@ function kindForPath(projectRelative: string): GeneratedFileKind | null {
   return null;
 }
 
-async function defaultFiles(sourceDir: string, relativeDir = ""): Promise<string[]> {
-  if (!(await pathExists(sourceDir))) return [];
-  const files = (await listFiles(join(sourceDir, relativeDir))).map((file) =>
-    [relativeDir, file].filter(Boolean).join("/"),
-  );
-  const nested = await Promise.all(
-    (await listDirs(join(sourceDir, relativeDir))).map((dir) =>
-      defaultFiles(sourceDir, [relativeDir, dir].filter(Boolean).join("/")),
-    ),
-  );
-  return [...files, ...nested.flat()].sort();
-}
-
-async function readTeamTemplateName(projectRoot: string): Promise<string | null> {
-  const teamPath = join(sddRoot(projectRoot), "team.yaml");
-  if (!(await pathExists(teamPath))) return null;
-  try {
-    const raw = parseYaml(await readText(teamPath)) as { template?: unknown };
-    return typeof raw?.template === "string" && raw.template.trim() ? raw.template.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function shippedWorkflowHashes(): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const src = defaultWorkflowsDir();
-  for (const relative of await defaultFiles(src)) {
-    const content = await readText(join(src, relative));
-    map.set(`.sdd/workflows/${relative}`, contentHash(content));
-  }
-  return map;
-}
-
-async function shippedTemplateHashes(): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const src = defaultTemplatesDir();
-  for (const relative of await defaultFiles(src)) {
-    const content = await readText(join(src, relative));
-    map.set(`.sdd/templates/${relative}`, contentHash(content));
-  }
-  return map;
-}
-
-async function shippedRoleHashes(projectRoot: string): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const preferred = await readTeamTemplateName(projectRoot);
-  if (preferred) {
-    const dir = join(defaultTeamsDir(), preferred, "roles");
-    if (await pathExists(dir)) {
-      for (const file of (await listFiles(dir)).filter((name) => name.endsWith(".md")).sort()) {
-        const name = file.slice(0, -".md".length);
-        const content = await readText(join(dir, file));
-        map.set(`.sdd/roles/${name}.md`, contentHash(content));
-      }
-    }
-  }
-  for (const template of await listTeamTemplates()) {
-    const dir = join(defaultTeamsDir(), template, "roles");
-    if (!(await pathExists(dir))) continue;
-    for (const file of (await listFiles(dir)).filter((name) => name.endsWith(".md"))) {
-      const name = file.slice(0, -".md".length);
-      const path = `.sdd/roles/${name}.md`;
-      if (map.has(path)) continue;
-      const content = await readText(join(dir, file));
-      map.set(path, contentHash(content));
-    }
-  }
-  return map;
+async function shippedHashMap(projectRoot: string): Promise<Map<string, string>> {
+  const shipped = await loadShippedDefaults(projectRoot);
+  return new Map([...shipped.entries()].map(([path, def]) => [path, def.hash]));
 }
 
 async function listRelativeFiles(directory: string, prefix = ""): Promise<string[]> {
@@ -145,11 +77,7 @@ function bump(summary: TemplateStatusSummary, state: GeneratedFileState): void {
 export async function collectTemplateStatus(projectRoot: string): Promise<TemplateStatusReport> {
   const manifestPath = join(sddRoot(projectRoot), ".generated.json");
   const manifest = await loadGeneratedManifest(manifestPath);
-  const shipped = new Map<string, string>([
-    ...(await shippedWorkflowHashes()),
-    ...(await shippedTemplateHashes()),
-    ...(await shippedRoleHashes(projectRoot)),
-  ]);
+  const shipped = await shippedHashMap(projectRoot);
 
   const paths = new Set<string>();
   for (const key of Object.keys(manifest.files)) {
@@ -186,7 +114,7 @@ export async function collectTemplateStatus(projectRoot: string): Promise<Templa
       continue;
     }
     const state = classifyGeneratedFile({
-      manifestHash: manifest.files[path],
+      manifestHash: manifestFileHash(manifest.files[path]),
       currentHash,
       shippedHash: shipped.get(path),
     });

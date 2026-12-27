@@ -43,14 +43,14 @@ describe("per-machine gitignore (#11)", () => {
     const sddIgnore = join(root, ".sdd/.gitignore");
     const changesIgnore = join(root, "changes/.gitignore");
     expect(await readFile(sddIgnore, "utf8")).toBe(
-      "handoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n",
+      "handoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n.generated-bases/\n",
     );
     expect(await readFile(changesIgnore, "utf8")).toBe(".active\n");
 
     await writeFile(sddIgnore, "# keep\nextra\nhandoff.md");
     await initProject({ projectRoot: root, agents: false, force: true });
     expect(await readFile(sddIgnore, "utf8")).toBe(
-      "# keep\nextra\nhandoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n",
+      "# keep\nextra\nhandoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n.generated-bases/\n",
     );
     expect(await readFile(changesIgnore, "utf8")).toBe(".active\n");
     expect(await readFile(sddIgnore, "utf8")).not.toContain("sdd:generated");
@@ -177,7 +177,7 @@ describe("sdd init --force preserves project customization", () => {
         { path: ".sdd/templates/intent.md", reason: "edited" },
       ]),
     );
-    expect(manifest.files[".sdd/workflows/patch.yaml"]).toBe(contentHash(originalWorkflow));
+    expect(manifest.files[".sdd/workflows/patch.yaml"]?.hash).toBe(contentHash(originalWorkflow));
   });
 
   it("records a matching unmarked workflow and keeps one that differs (#36)", async () => {
@@ -201,13 +201,13 @@ describe("sdd init --force preserves project customization", () => {
 
     const adopted = await initProject({ projectRoot: root, agents: false, force: true });
     const manifest = JSON.parse(await readFile(join(root, ".sdd/.generated.json"), "utf8")) as {
-      files: Record<string, string>;
+      files: Record<string, { hash: string }>;
     };
     expect(await readFile(patchPath, "utf8")).toBe(patchBefore);
-    expect(manifest.files[".sdd/workflows/patch.yaml"]).toBe(contentHash(patchBefore));
+    expect(manifest.files[".sdd/workflows/patch.yaml"]?.hash).toBe(contentHash(patchBefore));
     expect(adopted.kept.some((k) => k.path === ".sdd/workflows/patch.yaml")).toBe(false);
     expect(await readFile(featurePath, "utf8")).toBe(featureBefore);
-    expect(manifest.files[".sdd/workflows/feature.yaml"]).toBe(contentHash(featureBefore));
+    expect(manifest.files[".sdd/workflows/feature.yaml"]?.hash).toBe(contentHash(featureBefore));
     await expect(
       recommendWorkflow(root, "probe", config, { preferred: "feature" }),
     ).resolves.toMatchObject({ name: "feature" });
@@ -221,7 +221,7 @@ describe("sdd init --force preserves project customization", () => {
 
     const kept = await initProject({ projectRoot: root, agents: false, force: true });
     const after = JSON.parse(await readFile(join(root, ".sdd/.generated.json"), "utf8")) as {
-      files: Record<string, string>;
+      files: Record<string, { hash: string }>;
     };
     expect(await readFile(patchPath, "utf8")).toBe(custom);
     expect(kept.kept).toContainEqual({
@@ -278,7 +278,7 @@ describe("sdd init --force preserves project customization", () => {
     };
     expect(manifest.files[".sdd/search.yaml"]).toBeUndefined();
     expect(await readFile(join(root, ".sdd/.gitignore"), "utf8")).toBe(
-      "handoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n",
+      "handoff.md\nactive-context.md\nindex.db\nindex.db-journal\nindex.db-wal\nindex.db-shm\nmodels/\nrole-runs/\nsandboxes/\n.generated-bases/\n",
     );
 
     const edited = `${text}# user edit\n`;
