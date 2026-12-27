@@ -296,11 +296,11 @@ A prompt that contains `changed and open together must list every gap cite` (or 
 
 `sdd upgrade --review` runs after the stock refresh. It three-way-merges upstream changes into files you edited. Non-conflicting merges update the file and manifest. Conflicts leave `<<<<<<<` / `=======` / `>>>>>>>` markers in the file, exit non-zero, and set `reviewConflict` in the manifest so a later run can tell you resolved the file by hand:
 
-1. Edit the file until the conflict markers are gone (or compare/apply a `.new` sidecar).
-2. Run `sdd upgrade --review` again. SDD skips files that still contain markers; when markers are gone it advances `baseHash` to the shipped body without re-merging.
-3. Or run `sdd upgrade --review --accept-local` on a pending file to keep your current text and advance the base without a merge.
+1. Edit the file until the conflict markers are gone; SDD then records the resolution on the next `sdd upgrade --review`.
+2. For in-place conflicts, re-run `sdd upgrade --review` after the markers are gone. SDD skips files that still contain markers.
+3. Or run `sdd upgrade --review --accept-local` on a customized pending file to keep your current text and advance the base without a merge.
 
-`--sidecar-new` requires `--review`. On a conflict it writes the merged body to `<path>.new` and leaves `<path>` unchanged. An existing `<path>.new` is never overwritten; compare it to your file, apply the changes you want, then **delete** `<path>.new` before re-running upgrade.
+`--sidecar-new` requires `--review`. On a conflict it writes the merged body to `<path>.new`, leaves `<path>` unchanged, and marks the file pending in the manifest. An existing `<path>.new` is never overwritten. To finish: compare `<path>.new` to `<path>`, apply the changes you want to `<path>`, **delete** `<path>.new`, then run `sdd upgrade --review` again (SDD records your edited file and advances the base). Alternatively, after deleting the sidecar, use `sdd upgrade --review --accept-local` to advance the base without another merge attempt.
 
 When the base snapshot under `.sdd/.generated-bases/` is missing or does not match the recorded `baseHash`, SDD does not guess a merge base. `sdd templates diff` shows a local→shipped fallback diff; `sdd upgrade --review` writes shipped content to `<path>.new` (with a `wrote …` message), leaves your file unchanged, and does not advance `baseHash` until you resolve it. `.generated-bases/` is machine-local (gitignored by `sdd init`); it caches base bodies for offline three-way merge.
 

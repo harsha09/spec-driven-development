@@ -98,9 +98,14 @@ export const upgradeCmd = defineCommand({
             `${pc.yellow(file.path)} still has conflict markers — edit the file, then re-run \`sdd upgrade --review\``,
           );
         } else if (file.action === "sidecar") {
+          const sidecarPath = `${file.path}.new`;
+          const hint =
+            file.detail ??
+            `compare ${sidecarPath}, edit this file, delete the sidecar, then re-run \`sdd upgrade --review\` (or \`--accept-local\`)`;
           consola.warn(
-            `${pc.yellow(file.path)} conflict — merged body written to ${pc.cyan(file.detail ?? `${file.path}.new`)}`,
+            `${pc.yellow(file.path)} conflict — merged body written to ${pc.cyan(sidecarPath)}`,
           );
+          consola.log(pc.dim(hint));
         } else if (file.action === "sidecar-exists") {
           consola.warn(
             `${pc.yellow(file.path)} ${pc.dim(file.detail ?? "sidecar .new already exists")}`,

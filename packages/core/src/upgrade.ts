@@ -64,6 +64,13 @@ async function writeSidecarIfMissing(
   return "written";
 }
 
+function sidecarExistsDetail(acceptLocal: boolean): string {
+  if (acceptLocal) {
+    return "delete the .new sidecar first, then re-run with --accept-local";
+  }
+  return "sidecar .new already exists — compare, apply your edits, or delete it";
+}
+
 export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResult> {
   const { projectRoot, review = false, sidecarNew = false, acceptLocal = false } = opts;
   const manifestPath = join(sddRoot(projectRoot), ".generated.json");
@@ -127,7 +134,7 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
         files.push({
           path: entry.path,
           action: "sidecar-exists",
-          detail: `${entry.path}.new already exists — compare, apply, or delete it`,
+          detail: sidecarExistsDetail(acceptLocal),
         });
         continue;
       }
@@ -188,7 +195,7 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
           files.push({
             path: entry.path,
             action: "sidecar-exists",
-            detail: `${sidecarRel} already exists — compare, apply, or delete it`,
+            detail: sidecarExistsDetail(acceptLocal),
           });
         } else {
           files.push({
@@ -203,22 +210,21 @@ export async function upgradeProject(opts: UpgradeOptions): Promise<UpgradeResul
       const { merged, conflict } = threeWayMerge(baseBody, local, shippedDef.content);
       if (conflict) {
         ok = false;
-        if (!sidecarNew) {
-          setManifestReviewConflict(manifest, entry.path, true);
-        }
+        setManifestReviewConflict(manifest, entry.path, true);
         if (sidecarNew) {
           const wrote = await writeSidecarIfMissing(projectRoot, entry.path, merged);
           if (wrote === "exists") {
             files.push({
               path: entry.path,
               action: "sidecar-exists",
-              detail: `${entry.path}.new already exists — compare, apply, or delete it`,
+              detail: sidecarExistsDetail(acceptLocal),
             });
           } else {
             files.push({
               path: entry.path,
               action: "sidecar",
-              detail: `${entry.path}.new`,
+              detail:
+                "compare the .new sidecar, edit this file, delete the sidecar, then re-run `sdd upgrade --review` (or use --accept-local)",
             });
           }
         } else {

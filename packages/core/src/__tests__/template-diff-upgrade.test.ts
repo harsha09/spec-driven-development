@@ -394,7 +394,7 @@ describe("upgradeProject --review", () => {
     ).toBe(true);
     const afterSidecar = await loadGeneratedManifest(manifestPath);
     expect(manifestBaseHash(afterSidecar.files[relative])).toBe(baseHashBefore);
-    expect(afterSidecar.files[relative]?.reviewConflict).toBeUndefined();
+    expect(afterSidecar.files[relative]?.reviewConflict).toBe(true);
 
     const plainReview = await upgradeProject({ projectRoot: root, review: true });
     expect(plainReview.ok).toBe(false);
@@ -403,6 +403,79 @@ describe("upgradeProject --review", () => {
     ).toBe(true);
     const afterPlain = await loadGeneratedManifest(manifestPath);
     expect(manifestBaseHash(afterPlain.files[relative])).toBe(baseHashBefore);
+  });
+
+  it("resolves a sidecar-new conflict after editing the original and deleting .new", async () => {
+    const root = await freshProject();
+    const relative = ".sdd/templates/intent.md";
+    const shipped = await readFile(join(defaultTemplatesDir(), "intent.md"), "utf8");
+    const shippedHash = contentHash(shipped);
+    const manifestPath = join(root, ".sdd/.generated.json");
+    const manifest = await loadGeneratedManifest(manifestPath);
+    const oldBase = shipped.replace("# Intent", "# Intent OLD");
+    setManifestFileRecord(manifest, relative, oldBase, { sddVersion: "0.24.0" });
+    await writeBaseSnapshot(root, relative, oldBase);
+    const local = shipped.replace("# Intent", "# Intent LOCAL");
+    await writeFile(join(root, relative), local);
+    manifest.files[relative] = {
+      hash: contentHash(oldBase),
+      baseHash: contentHash(oldBase),
+      sddVersion: "0.24.0",
+    };
+    await saveGeneratedManifest(manifestPath, manifest);
+
+    const first = await upgradeProject({
+      projectRoot: root,
+      review: true,
+      sidecarNew: true,
+    });
+    expect(first.ok).toBe(false);
+    expect(first.files.some((f) => f.path === relative && f.action === "sidecar")).toBe(true);
+    expect((await loadGeneratedManifest(manifestPath)).files[relative]?.reviewConflict).toBe(true);
+
+    const manual = shipped.replace("# Intent", "# Intent RESOLVED");
+    await writeFile(join(root, relative), manual);
+    await rm(join(root, `${relative}.new`));
+
+    const finished = await upgradeProject({ projectRoot: root, review: true });
+    expect(finished.ok).toBe(true);
+    expect(finished.files.some((f) => f.path === relative && f.action === "resolved")).toBe(true);
+    expect(await readFile(join(root, relative), "utf8")).toBe(manual);
+    expect(hasMergeConflictMarkers(manual)).toBe(false);
+    const after = await loadGeneratedManifest(manifestPath);
+    expect(manifestBaseHash(after.files[relative])).toBe(shippedHash);
+    expect(manifestFileHash(after.files[relative])).toBe(shippedHash);
+    expect(after.files[relative]?.reviewConflict).toBeUndefined();
+  });
+
+  it("refuses --accept-local while a sidecar .new is still present", async () => {
+    const root = await freshProject();
+    const relative = ".sdd/templates/intent.md";
+    const shipped = await readFile(join(defaultTemplatesDir(), "intent.md"), "utf8");
+    const manifestPath = join(root, ".sdd/.generated.json");
+    const manifest = await loadGeneratedManifest(manifestPath);
+    const oldBase = shipped.replace("# Intent", "# Intent OLD");
+    setManifestFileRecord(manifest, relative, oldBase, { sddVersion: "0.24.0" });
+    await writeBaseSnapshot(root, relative, oldBase);
+    const local = shipped.replace("# Intent", "# Intent LOCAL");
+    await writeFile(join(root, relative), local);
+    manifest.files[relative] = {
+      hash: contentHash(oldBase),
+      baseHash: contentHash(oldBase),
+      sddVersion: "0.24.0",
+    };
+    await saveGeneratedManifest(manifestPath, manifest);
+    await upgradeProject({ projectRoot: root, review: true, sidecarNew: true });
+
+    const blocked = await upgradeProject({
+      projectRoot: root,
+      review: true,
+      acceptLocal: true,
+    });
+    expect(blocked.ok).toBe(false);
+    const entry = blocked.files.find((f) => f.path === relative);
+    expect(entry?.action).toBe("sidecar-exists");
+    expect(entry?.detail).toMatch(/delete the \.new sidecar first/i);
   });
 
   it("does not overwrite an existing .new sidecar", async () => {
