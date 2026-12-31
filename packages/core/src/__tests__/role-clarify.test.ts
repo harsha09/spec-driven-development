@@ -221,6 +221,7 @@ describe("gap check in every workflow", () => {
     "spike",
     "greenfield",
     "enterprise-feature",
+    "plan",
     "team-software",
   ];
 
@@ -370,6 +371,7 @@ describe("team templates and workflow settings carry the limits", () => {
       "spike",
       "greenfield",
       "enterprise-feature",
+      "plan",
     ]) {
       limits[name] = clarifyLimit((await loadWorkflow(root, name)) as never);
     }
@@ -380,6 +382,7 @@ describe("team templates and workflow settings carry the limits", () => {
       spike: 3,
       greenfield: 5,
       "enterprise-feature": 5,
+      plan: 5,
     });
   });
 

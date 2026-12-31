@@ -55,6 +55,8 @@ verify:
 
 Without `-w`, most titles open `feature`. That path is not this two-step `sdd next`. Use [Simple feature](./simple-feature). On `feature`, fill `local-test-plan.md` and `local-test-results.md` before `sdd complete`.
 
+To write a spec, a plan, and a task list and stop, use `sdd new "…" -w plan -y`. Fill `feature.md`, `design.md`, `tasks.md`, and `review.md`, approve the review gate, then `sdd complete`. See [Built-in workflows](../reference/workflows#planning-only).
+
 From a product backlog after greenfield:
 
 ```bash
