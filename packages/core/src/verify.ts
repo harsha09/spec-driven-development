@@ -3,6 +3,9 @@ import { join } from "pathe";
 import { buildContext, saveChangeMeta } from "./change.js";
 import { ensureDir, pathExists, readText, writeText } from "./fs.js";
 import { getHeadSha } from "./git-head.js";
+import { readLatestSandboxLog, writeSandboxVerifyLog } from "./sandbox/exec.js";
+import { loadSandboxProfile, profileEnv } from "./sandbox/profile.js";
+import { loadReadySandbox, sandboxHeadSha } from "./sandbox/record.js";
 import type { Config } from "./schemas.js";
 import { nowIso } from "./slug.js";
 import { getStage } from "./workflow.js";
@@ -28,12 +31,13 @@ export interface VerifyResult {
 function runCommand(
   command: string,
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ exitCode: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, {
       cwd,
       shell: true,
-      env: process.env,
+      env,
     });
     let output = "";
     child.stdout?.on("data", (d: Buffer) => {
@@ -172,7 +176,14 @@ export async function runLocalVerify(
     };
   }
 
-  const headSha = opts?.headSha !== undefined ? opts.headSha : await getHeadSha(projectRoot);
+  const sandbox = await loadReadySandbox(projectRoot, changeId);
+  const sandboxReady = !("error" in sandbox) && !("missing" in sandbox);
+  const headSha =
+    opts?.headSha !== undefined
+      ? opts.headSha
+      : sandboxReady
+        ? await sandboxHeadSha(sandbox.worktree)
+        : await getHeadSha(projectRoot);
   const anyRecordedSha = Object.entries(ctx.meta.verify_results ?? {}).find(
     ([, recorded]) => recorded.head_sha,
   );
@@ -239,9 +250,24 @@ export async function runLocalVerify(
   const runCommands = opts?.runCommands !== false;
   const commands = stage.verify?.commands ?? [];
 
+  let sandboxEnv: NodeJS.ProcessEnv | undefined;
+  let sandboxCwd = projectRoot;
+  if (sandboxReady) {
+    const profile = await loadSandboxProfile(projectRoot);
+    if ("error" in profile) {
+      throw new Error(profile.error.trim());
+    }
+    sandboxCwd = sandbox.worktree;
+    sandboxEnv = {
+      ...profileEnv(profile, process.env),
+      PORT: sandbox.record.env.PORT,
+      CARGO_TARGET_DIR: sandbox.record.env.CARGO_TARGET_DIR,
+    };
+  }
+
   if (runCommands && commands.length) {
     for (const cmd of commands) {
-      const { exitCode, output } = await runCommand(cmd.run, projectRoot);
+      const { exitCode, output } = await runCommand(cmd.run, sandboxCwd, sandboxEnv ?? process.env);
       results.push({
         name: cmd.name,
         command: cmd.run,
@@ -268,6 +294,24 @@ export async function runLocalVerify(
     const failed = results.filter((r) => r.exitCode !== 0).map((r) => r.name);
     status = failed.length ? "fail" : "pass";
     reason = failed.length ? `failed: ${failed.join(", ")}` : undefined;
+  }
+  if (sandboxReady && commands.length && runCommands) {
+    await writeSandboxVerifyLog(projectRoot, changeId, results, headSha);
+  }
+  if (sandboxReady && status === "pass") {
+    const log = await readLatestSandboxLog(projectRoot, changeId);
+    const sandboxSha = await sandboxHeadSha(sandbox.worktree);
+    if (
+      !log ||
+      log.stopped ||
+      log.exitCode !== 0 ||
+      !log.headSha ||
+      !sandboxSha ||
+      log.headSha !== sandboxSha
+    ) {
+      status = "fail";
+      reason = "sandbox log missing for the current HEAD";
+    }
   }
   const ok = status === "pass";
 

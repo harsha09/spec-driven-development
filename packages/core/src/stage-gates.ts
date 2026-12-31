@@ -3,6 +3,8 @@ import { incompleteArtifactReason } from "./artifacts.js";
 import { type ChangeContext, buildContext, saveChangeMeta } from "./change-context.js";
 import { pathExists, readText } from "./fs.js";
 import { HUMAN_SIGNOFF_COMMAND, checkHumanSignoff } from "./role/signoff.js";
+import { sandboxLogMatchesHead } from "./sandbox/exec.js";
+import { loadReadySandbox } from "./sandbox/record.js";
 import type { Config, Stage } from "./schemas.js";
 import { nowIso } from "./slug.js";
 import {
@@ -147,6 +149,18 @@ export async function canLeaveStage(
           "This warning can be ignored.",
         ].join(" "),
       );
+    }
+  }
+
+  if (projectRoot && stage.verify) {
+    const sandbox = await loadReadySandbox(projectRoot, ctx.id);
+    if (!("error" in sandbox) && !("missing" in sandbox)) {
+      const matched = await sandboxLogMatchesHead(projectRoot, ctx.id);
+      if (!matched) {
+        errors.push(
+          `Stage "${stage.id}" has no sandbox log for the current HEAD. Run \`sdd verify\` in the open sandbox.`,
+        );
+      }
     }
   }
 

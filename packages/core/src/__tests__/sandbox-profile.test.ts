@@ -83,6 +83,12 @@ describe("sandbox isolation profile", () => {
       env: ["PATH", "NPM_TOKEN"],
       caches: [],
       network: [],
+      commands: [],
+      boot: null,
+      ready: null,
+      drive: null,
+      screens: [],
+      checks: [],
     });
     expect(JSON.stringify(named)).not.toContain(secret);
     if (!("error" in named)) {

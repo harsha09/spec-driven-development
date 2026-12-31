@@ -41,7 +41,7 @@ export const ModelReplySchema = z.object({
     .optional()
     .describe("In a revision: the cite of every gap you fixed."),
   action: ModelActionSchema.optional().describe(
-    "A file write you want a person to approve. Only write_file is applied.",
+    "A file write or a sandbox command a person approves.",
   ),
 });
 
@@ -65,26 +65,38 @@ export const MODEL_REPLY_EXAMPLES: ReplyExamples = {
 export const DraftReplySchema = z.object({
   kind: z.enum(DRAFT_KINDS, { error: kindMessage(DRAFT_KINDS) }),
   text: z.string().describe("Your answer in plain words."),
-  action: ModelActionSchema.optional().describe("A file write you want a person to approve."),
+  action: ModelActionSchema.optional().describe(
+    "A file write or a sandbox command you want a person to approve.",
+  ),
 });
 
 /**
- * The same reply as the prompt shows it. The only action name offered is `write_file`. This
- * schema is for the prompt text only; the parser is `DraftReplySchema` (decision 2c). A prompt
- * that cannot wait for an answer offers only the kind `draft`.
+ * The same reply as the prompt shows it. The action names offered are `write_file` and
+ * `run_in_sandbox`. This schema is for the prompt text only; the parser is `DraftReplySchema`
+ * (decision 2c). A prompt that cannot wait for an answer offers only the kind `draft`.
  */
 export function draftContractSchema(question: boolean) {
   const action = z
-    .object({
-      name: z.literal("write_file").describe("Only write_file is applied."),
-      words: z.string().optional().describe("One line that says why you write the file."),
-      inputs: z.object({
-        path: z.string().describe("A relative file path inside the project."),
-        contents: z.string().describe("The whole file."),
+    .union([
+      z.object({
+        name: z.literal("write_file").describe("Write one file."),
+        words: z.string().optional().describe("One line that says why you write the file."),
+        inputs: z.object({
+          path: z.string().describe("A relative file path inside the project."),
+          contents: z.string().describe("The whole file."),
+        }),
       }),
-    })
+      z.object({
+        name: z.literal("run_in_sandbox").describe("Run one argv in the change sandbox."),
+        words: z.string().optional().describe("One line that says why you run the command."),
+        inputs: z.object({
+          argv: z.array(z.string()).describe("The command as an argv list."),
+          change: z.string().optional().describe("Change id. The active change when omitted."),
+        }),
+      }),
+    ])
     .optional()
-    .describe("A file write you want a person to approve. At most one.");
+    .describe("A file write or a sandbox command you want a person to approve. At most one.");
   return z.object({
     kind: question
       ? z
@@ -116,7 +128,7 @@ export function draftExamples(question: boolean): ReplyExamples {
     ],
     invalid: {
       value: { kind: "draft", text: "Merged it.", action: { name: "merge" } },
-      why: "merge is not an allowed action. Only write_file is, and a bot cannot merge.",
+      why: "merge is not an allowed action. A bot cannot merge.",
     },
   };
 }
@@ -177,7 +189,7 @@ export const RevisionReplySchema = z.object({
     .optional()
     .describe("The cite of every gap you could not fix. Leave it out if you fixed them all."),
   action: ModelActionSchema.optional().describe(
-    "A file write you want a person to approve. Only write_file is applied.",
+    "A file write or a sandbox command a person approves.",
   ),
 });
 

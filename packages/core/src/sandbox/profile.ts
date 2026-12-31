@@ -23,6 +23,14 @@ export interface SandboxProfile {
   env: string[];
   caches: string[];
   network: string[];
+  /** Exact command lines always-allow may remember. */
+  commands: string[];
+  boot: string | null;
+  ready: string | null;
+  /** A command, or `waiver`. */
+  drive: string | null;
+  screens: string[];
+  checks: string[];
 }
 
 export const DEFAULT_SANDBOX_PROFILE: SandboxProfile = {
@@ -30,6 +38,12 @@ export const DEFAULT_SANDBOX_PROFILE: SandboxProfile = {
   env: ["PATH"],
   caches: [],
   network: [],
+  commands: [],
+  boot: null,
+  ready: null,
+  drive: null,
+  screens: [],
+  checks: [],
 };
 
 const EnvName = z
@@ -48,9 +62,31 @@ const SandboxProfileSchema = z
         z.string().regex(HOST_NAME, "A network entry must be a host name, not a URL or a secret."),
       )
       .default([]),
+    commands: z.array(z.string().min(1).max(500)).default([]),
+    boot: z.string().min(1).max(500).nullable().default(null),
+    ready: z.string().min(1).max(500).nullable().default(null),
+    drive: z.string().min(1).max(500).nullable().default(null),
+    screens: z.array(z.string().min(1).max(200)).default([]),
+    checks: z.array(z.string().min(1).max(200)).default([]),
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.drive === "waiver") {
+      if (value.screens.length === 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["screens"],
+          message: "A waiver must name the screens.",
+        });
+      }
+      if (value.checks.length === 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["checks"],
+          message: "A waiver must name the substitute checks.",
+        });
+      }
+    }
     if (value.env === undefined) return;
     if (value.env && typeof value.env === "object" && !Array.isArray(value.env)) {
       ctx.addIssue({
@@ -88,6 +124,12 @@ const SandboxProfileSchema = z
       env,
       caches: value.caches,
       network: value.network,
+      commands: value.commands,
+      boot: value.boot,
+      ready: value.ready,
+      drive: value.drive,
+      screens: value.screens,
+      checks: value.checks,
     };
   });
 
@@ -104,7 +146,15 @@ export function formatSandboxProfileError(error: z.ZodError): string {
 }
 
 export function parseSandboxProfile(raw: unknown): SandboxProfile | { error: string } {
-  if (raw == null) return { ...DEFAULT_SANDBOX_PROFILE, env: [...DEFAULT_SANDBOX_PROFILE.env] };
+  if (raw == null) {
+    return {
+      ...DEFAULT_SANDBOX_PROFILE,
+      env: [...DEFAULT_SANDBOX_PROFILE.env],
+      commands: [],
+      screens: [],
+      checks: [],
+    };
+  }
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { error: ".sdd/sandbox.yaml is invalid: the file must be a map of settings.\n" };
   }
@@ -222,7 +272,13 @@ export async function loadSandboxProfile(
   const text = await readProfileText(file);
   if (typeof text !== "string") {
     if (text.error === "missing") {
-      return { ...DEFAULT_SANDBOX_PROFILE, env: [...DEFAULT_SANDBOX_PROFILE.env] };
+      return {
+        ...DEFAULT_SANDBOX_PROFILE,
+        env: [...DEFAULT_SANDBOX_PROFILE.env],
+        commands: [],
+        screens: [],
+        checks: [],
+      };
     }
     return text;
   }

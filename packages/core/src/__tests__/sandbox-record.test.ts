@@ -719,7 +719,7 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const raw = await readFile(join(recordDir(root, id), "record.json"), "utf8");
     expect(raw).not.toContain(secret);
     const record = JSON.parse(raw) as { profile: SandboxProfile };
-    expect(record.profile).toEqual({
+    expect(record.profile).toMatchObject({
       name: "read-only",
       env: ["PATH"],
       caches: ["npm"],
@@ -757,7 +757,7 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const reread = JSON.parse(await readFile(file, "utf8")) as {
       profile: { name: string; env: string[]; caches: string[]; network: string[] };
     };
-    expect(reread.profile).toEqual({
+    expect(reread.profile).toMatchObject({
       name: "devbox",
       env: ["PATH"],
       caches: [],

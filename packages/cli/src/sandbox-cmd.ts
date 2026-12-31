@@ -1,4 +1,11 @@
-import { closeSandbox, listSandboxes, openSandbox } from "@structured-vibe-coding/core";
+import {
+  closeSandbox,
+  listSandboxes,
+  openSandbox,
+  parseArgv,
+  runInSandbox,
+  stopSandboxCommand,
+} from "@structured-vibe-coding/core";
 import { defineCommand } from "citty";
 import { withProject } from "./project.js";
 
@@ -86,14 +93,72 @@ const close = defineCommand({
   },
 });
 
+const run = defineCommand({
+  meta: {
+    name: "run",
+    description: "Run one argv in the change sandbox and store the log",
+  },
+  args: {
+    change: {
+      type: "string",
+      description: "Change id",
+      required: true,
+    },
+    argv: {
+      type: "string",
+      description: 'JSON argv list, for example ["node","-e","process.exit(0)"]',
+      required: true,
+    },
+  },
+  async run({ args }) {
+    await withProject(async ({ root }) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(textArg(args.argv));
+      } catch {
+        process.stdout.write("A sandbox command must be an argv list.\n");
+        process.exit(1);
+      }
+      const argv = parseArgv(parsed);
+      if ("error" in argv) {
+        process.stdout.write(argv.error);
+        process.exit(1);
+      }
+      emit(await runInSandbox(root, textArg(args.change), argv));
+    });
+  },
+});
+
+const stop = defineCommand({
+  meta: {
+    name: "stop",
+    description:
+      "Stop the command running in that sandbox. The log stays. The check is not a pass.",
+  },
+  args: {
+    change: {
+      type: "string",
+      description: "Change id",
+      required: true,
+    },
+  },
+  async run({ args }) {
+    await withProject(async ({ root }) => {
+      emit(await stopSandboxCommand(root, textArg(args.change)));
+    });
+  },
+});
+
 export const sandboxCmd = defineCommand({
   meta: {
     name: "sandbox",
-    description: "Open, list, and close a git worktree for one change",
+    description: "Open, list, run, stop, and close a git worktree for one change",
   },
   subCommands: {
     open,
     list,
+    run,
+    stop,
     close,
   },
 });

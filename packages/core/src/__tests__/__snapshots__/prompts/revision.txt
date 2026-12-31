@@ -57,7 +57,7 @@ Reply with exactly one JSON object. No prose, no code fences. Start with { and e
     text: The full revised draft, not only the changed parts.
     changed: The cite of every gap you fixed.
     open?: The cite of every gap you could not fix. Leave it out if you fixed them all.
-    action?: A file write you want a person to approve. Only write_file is applied.
+    action?: A file write or a sandbox command a person approves.
 Keys ending in ? are optional. A reply that does not match is refused.
 Put the full revised draft in text.
 Valid: {"kind":"revision","text":"The full revised draft goes here.","changed":["CHK-002"]}
