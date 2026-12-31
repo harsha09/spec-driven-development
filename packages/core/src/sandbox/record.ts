@@ -575,6 +575,13 @@ async function resume(
   return ok(`Sandbox ${id} is ${record.status}.\n`);
 }
 
+let openPauseAfterLease: (() => Promise<void>) | null = null;
+
+/** @internal Pause after the lease is allocated and before record.json is written. */
+export function __setSandboxOpenPauseForTests(pause: (() => Promise<void>) | null): void {
+  openPauseAfterLease = pause;
+}
+
 async function createFresh(
   repo: string,
   recordReal: string,
@@ -587,6 +594,7 @@ async function createFresh(
   if (kind === "ours" && (await worktreeHead(recordReal)) !== base.sha) return fail(stale(id));
   const lease = await allocateLease(repo, id, profile);
   if ("error" in lease) return fail(lease.error);
+  if (openPauseAfterLease) await openPauseAfterLease();
   if (kind === "ours") {
     const ready: SandboxRecord = {
       id,
@@ -727,21 +735,31 @@ async function stopIdsForRepo(repo: string): Promise<string[]> {
   const sandboxes = await anchor(repo, [".sdd", "sandboxes"], false);
   if (!sandboxes.ok) return [];
   const stop = new Set<string>();
-  const live = new Set<string>();
+  const folders = new Set<string>();
   for (const entry of await readdir(sandboxes.path, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     if (sandboxIdError(entry.name)) continue;
-    const record = await readRecord(join(sandboxes.path, entry.name));
-    if (!record || record === "bad" || record.status === "closed" || record.status === "failed") {
-      stop.add(entry.name);
-    } else {
-      live.add(entry.name);
+    folders.add(entry.name);
+    const lockPath = join(sandboxes.path, `.lock-${entry.name}`);
+    const created = await createLock(lockPath);
+    if (created !== "ok") continue;
+    try {
+      const record = await readRecord(join(sandboxes.path, entry.name));
+      if (
+        record &&
+        record !== "bad" &&
+        (record.status === "closed" || record.status === "failed")
+      ) {
+        stop.add(entry.name);
+      }
+    } finally {
+      await releaseLock(lockPath);
     }
   }
   const inspection = await inspectLeases(repo);
   if (!("error" in inspection)) {
     for (const row of inspection.leases) {
-      if (!live.has(row.id)) stop.add(row.id);
+      if (!folders.has(row.id)) stop.add(row.id);
     }
   }
   return [...stop];

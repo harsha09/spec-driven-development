@@ -1,12 +1,13 @@
 /**
  * Exclusive lock files for sandbox allocation and per-sandbox records.
- * A stale lock is claimed by rename, then the claimed bytes are checked, so two
- * waiters cannot both unlink a lock that a third process has already replaced.
+ * A stale lock is never renamed away. Waiters serialize the break with an
+ * O_EXCL `<lock>.break` file, re-read the body, and unlink only if it is still
+ * the same stale bytes.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, readFile, rename, unlink } from "node:fs/promises";
+import { link, lstat, open, readFile, rename, unlink } from "node:fs/promises";
 
 const PID_MAX = 2 ** 31 - 1;
 const LOCK_FRESH_MS = 1_000;
@@ -106,26 +107,65 @@ async function holderStillOurs(pid: number, command: string | null): Promise<boo
   return current === command;
 }
 
-async function restoreClaim(claimed: string, lockPath: string): Promise<void> {
+async function lockStillStale(lockPath: string, expected: string): Promise<boolean> {
+  let st: Stats;
   try {
-    await rename(claimed, lockPath);
+    st = await lstat(lockPath);
+  } catch (err) {
+    if (isEnoent(err)) return false;
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false;
+  const raw = await readNoFollow(lockPath);
+  if (raw === null || raw.trim() !== expected) return false;
+  const parsed = parseLock(raw);
+  if (parsed.pid === null) return Date.now() - st.mtimeMs >= LOCK_FRESH_MS;
+  return !(await holderStillOurs(parsed.pid, parsed.command));
+}
+
+async function breakHeld(breakPath: string): Promise<boolean> {
+  let st: Stats;
+  try {
+    st = await lstat(breakPath);
+  } catch (err) {
+    if (isEnoent(err)) return false;
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return true;
+  const raw = await readNoFollow(breakPath);
+  if (raw === null) return true;
+  const parsed = parseLock(raw);
+  if (parsed.pid === null) return Date.now() - st.mtimeMs < LOCK_FRESH_MS;
+  return holderStillOurs(parsed.pid, parsed.command);
+}
+
+async function ownsBreak(breakPath: string): Promise<boolean> {
+  const raw = await readNoFollow(breakPath);
+  if (!raw) return false;
+  return parseLock(raw).pid === process.pid;
+}
+
+/** Put a claimed `.break` back with link(), which fails if the path is occupied. */
+async function restoreBreak(claimed: string, breakPath: string): Promise<void> {
+  try {
+    await link(claimed, breakPath);
+    await unlink(claimed);
   } catch {
-    // The path is occupied again. Leave the claimed file; it is not the live lock.
+    // The path is occupied again. Leave the claimed file; it is not the live break.
   }
 }
 
-/** Move a stale lock aside and drop it only when the claimed bytes still match. */
-async function claimStaleLock(lockPath: string, expected: string): Promise<boolean> {
-  const claimed = `${lockPath}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
+async function claimStaleBreak(breakPath: string, expected: string): Promise<boolean> {
+  const claimed = `${breakPath}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
   try {
-    await rename(lockPath, claimed);
+    await rename(breakPath, claimed);
   } catch (err) {
     if (isEnoent(err) || errnoCode(err) === "EEXIST") return false;
     throw err;
   }
   const got = (await readNoFollow(claimed))?.trim() ?? "";
   if (got !== expected) {
-    await restoreClaim(claimed, lockPath);
+    await restoreBreak(claimed, breakPath);
     return false;
   }
   try {
@@ -136,6 +176,78 @@ async function claimStaleLock(lockPath: string, expected: string): Promise<boole
     }
   }
   return true;
+}
+
+async function createBreak(breakPath: string): Promise<boolean> {
+  try {
+    const fh = await open(
+      breakPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o644,
+    );
+    try {
+      await fh.writeFile(await lockBody(), "utf8");
+    } finally {
+      await fh.close();
+    }
+    return true;
+  } catch (err) {
+    if (isEnoent(err) || errnoCode(err) === "EEXIST") return false;
+    throw err;
+  }
+}
+
+async function acquireBreak(breakPath: string): Promise<boolean> {
+  if (await createBreak(breakPath)) return true;
+  if (await breakHeld(breakPath)) return false;
+  let st: Stats;
+  try {
+    st = await lstat(breakPath);
+  } catch (err) {
+    if (isEnoent(err)) return createBreak(breakPath);
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false;
+  const raw = await readNoFollow(breakPath);
+  if (raw === null) return false;
+  if (await breakHeld(breakPath)) return false;
+  if (!(await claimStaleBreak(breakPath, raw.trim()))) return false;
+  return createBreak(breakPath);
+}
+
+async function releaseBreak(breakPath: string): Promise<void> {
+  if (!(await ownsBreak(breakPath))) return;
+  try {
+    await unlink(breakPath);
+  } catch {
+    // The next waiter treats a leftover break file as stale.
+  }
+}
+
+let pauseAfterStaleRead: (() => Promise<void>) | null = null;
+
+/** @internal Pause after a stale lock is observed and before the break file is taken. */
+export function __setLockPauseAfterStaleReadForTests(pause: (() => Promise<void>) | null): void {
+  pauseAfterStaleRead = pause;
+}
+
+/** Unlink a stale lock only while holding `.break`, and only if the bytes still match. */
+async function claimStaleLock(lockPath: string, expected: string): Promise<boolean> {
+  const breakPath = `${lockPath}.break`;
+  if (!(await acquireBreak(breakPath))) return false;
+  try {
+    if (!(await ownsBreak(breakPath))) return false;
+    if (!(await lockStillStale(lockPath, expected))) return false;
+    if (!(await ownsBreak(breakPath))) return false;
+    try {
+      await unlink(lockPath);
+    } catch (err) {
+      if (!isEnoent(err)) return false;
+    }
+    return await ownsBreak(breakPath);
+  } finally {
+    await releaseBreak(breakPath);
+  }
 }
 
 export async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
@@ -160,6 +272,7 @@ export async function createLock(lockPath: string): Promise<"ok" | "held" | "err
     if (again?.trim() !== parsed.body) return "held";
     if (parsed.pid !== null && (await holderStillOurs(parsed.pid, parsed.command))) return "held";
     if (parsed.pid === null && Date.now() - st.mtimeMs < LOCK_FRESH_MS) return "held";
+    if (pauseAfterStaleRead) await pauseAfterStaleRead();
     await claimStaleLock(lockPath, parsed.body);
   }
   try {

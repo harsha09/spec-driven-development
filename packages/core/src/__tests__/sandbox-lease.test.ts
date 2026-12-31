@@ -12,6 +12,7 @@ import {
   __looksLikeHolderForTests,
   __releaseAllocationLockForTests,
   __setLeaseCommandProbeForTests,
+  __setLeaseLockPauseAfterStaleReadForTests,
   __tryCreateAllocationLockForTests,
   holderState,
   processAlive,
@@ -101,6 +102,42 @@ describe("sandbox lease internals", () => {
     expect(body.startsWith(`${process.pid}\n`)).toBe(true);
     expect(body).not.toContain("not-the-lock-holder");
     await __releaseAllocationLockForTests(lockPath);
+  });
+
+  it("does not steal a live lock that replaced a stale one", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdd-lease-lock-live-"));
+    const lockPath = join(dir, ".lock-leases");
+    await writeFile(lockPath, "999999\n");
+    let releasePause: (() => void) | undefined;
+    const paused = new Promise<void>((resolve) => {
+      releasePause = resolve;
+    });
+    let seen = 0;
+    let announce: (() => void) | undefined;
+    const firstSawStale = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    __setLeaseLockPauseAfterStaleReadForTests(async () => {
+      seen += 1;
+      if (seen === 1) {
+        announce?.();
+        await paused;
+      }
+    });
+    try {
+      const late = __tryCreateAllocationLockForTests(lockPath);
+      await firstSawStale;
+      expect(await __tryCreateAllocationLockForTests(lockPath)).toBe("ok");
+      const live = await readFile(lockPath, "utf8");
+      expect(live.startsWith(`${process.pid}\n`)).toBe(true);
+      releasePause?.();
+      expect(await late).toBe("held");
+      expect(await readFile(lockPath, "utf8")).toBe(live);
+    } finally {
+      releasePause?.();
+      __setLeaseLockPauseAfterStaleReadForTests(null);
+      await __releaseAllocationLockForTests(lockPath);
+    }
   });
 
   it("lets only one waiter claim a stale allocation lock", async () => {

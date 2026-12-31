@@ -8,7 +8,12 @@ import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
-import { LOCK_FRESH_MS_FOR_TESTS, createLock, releaseLock } from "./lock.js";
+import {
+  LOCK_FRESH_MS_FOR_TESTS,
+  __setLockPauseAfterStaleReadForTests,
+  createLock,
+  releaseLock,
+} from "./lock.js";
 import { type SandboxProfile, profileEnv } from "./profile.js";
 
 const PORT_BASE = 45_000;
@@ -750,6 +755,13 @@ export async function __tryCreateAllocationLockForTests(
 /** @internal Release a lock this process holds (for stale-lock unit tests). */
 export async function __releaseAllocationLockForTests(lockPath: string): Promise<void> {
   await releaseLock(lockPath);
+}
+
+/** @internal Pause after a stale lock is observed (for lock interleaving tests). */
+export function __setLeaseLockPauseAfterStaleReadForTests(
+  pause: (() => Promise<void>) | null,
+): void {
+  __setLockPauseAfterStaleReadForTests(pause);
 }
 
 /** @internal Holder argv matching (prefix-collision tests). */
