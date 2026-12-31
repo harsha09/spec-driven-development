@@ -247,18 +247,23 @@ function checklistBlock(progress: TaskProgress): string {
 /**
  * `sdd next` out of tasks or implement blocks on unchecked tasks.
  * `sdd complete` blocks on unchecked tasks and an unticked verify checklist.
- * A clean worktree while leaving implement is a warning, including outside strict mode.
+ * A workflow with no implement stage treats the task list as a handoff, so open
+ * boxes do not block. A clean worktree while leaving implement is a warning,
+ * including outside strict mode.
  */
 export function describeProgress(input: {
   action: "next" | "complete";
   stageId: string;
   progress: TaskProgress;
+  /** When false, unchecked tasks are a planning handoff and do not block. Default true. */
+  requireCheckedTasks?: boolean;
 }): ProgressReport {
   const blocking: string[] = [];
   const warnings: string[] = [];
+  const requireCheckedTasks = input.requireCheckedTasks !== false;
   const leavingWork =
     input.action === "next" && (input.stageId === "tasks" || input.stageId === "implement");
-  const checkTasks = leavingWork || input.action === "complete";
+  const checkTasks = requireCheckedTasks && (leavingWork || input.action === "complete");
   if (checkTasks && input.progress.tasksUnchecked > 0) blocking.push(taskBlock(input.progress));
   if (input.action === "complete" && input.progress.checklistUnticked > 0) {
     blocking.push(checklistBlock(input.progress));

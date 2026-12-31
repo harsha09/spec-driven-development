@@ -122,4 +122,32 @@ describe("task progress", () => {
     expect(report.warnings.join("\n")).toContain("worktree is clean");
     expect(describeProgress({ action: "next", stageId: "tasks", progress }).warnings).toEqual([]);
   });
+
+  it("does not block a planning-only workflow on unchecked handoff tasks", () => {
+    const progress = {
+      tasksChecked: 0,
+      tasksUnchecked: 2,
+      uncheckedTasks: ["Write the spec", "Hand off the list"],
+      checklistTicked: 0,
+      checklistUnticked: 0,
+      untickedChecklist: [],
+      git: "not-a-repo" as const,
+    };
+    expect(
+      describeProgress({
+        action: "next",
+        stageId: "tasks",
+        progress,
+        requireCheckedTasks: false,
+      }).blocking,
+    ).toEqual([]);
+    expect(
+      describeProgress({
+        action: "complete",
+        stageId: "review",
+        progress,
+        requireCheckedTasks: false,
+      }).blocking,
+    ).toEqual([]);
+  });
 });

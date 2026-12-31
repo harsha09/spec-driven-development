@@ -98,6 +98,7 @@ Read the files. The change folder and the handoff are the record for the next se
 | Finish the first loop | [First change](docs/tutorials/first-change.md) |
 | Use the daily commands | [Everyday loop](docs/guides/everyday-loop.md) |
 | Ship a normal feature | [Simple feature](docs/guides/simple-feature.md) |
+| Plan a change and stop at the task list | [Built-in workflows](docs/reference/workflows.md#planning-only) |
 | Start a product from one sentence | [Greenfield](docs/guides/greenfield.md) |
 | Understand planner, architect, and builder | [Roles and duties](docs/guides/roles.md) |
 | Look up a command | [CLI reference](docs/reference/cli.md) |

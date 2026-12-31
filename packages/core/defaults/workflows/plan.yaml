@@ -1,0 +1,91 @@
+name: plan
+description: Planning only — spec, plan, tasks, review (no code stage)
+version: 1
+recommendation:
+  priority: 12
+  when:
+    keywords: [planning-only, plan-only, spec-only]
+clarify:
+  max_questions: 5
+
+stages:
+  # Same spec stage as feature (intent + feature.md) so planning gates stay shared.
+  - id: intent
+    title: Spec
+    summary: Problem, users, scope, non-goals, success
+    kind: standard
+    skippable: false
+    artifacts:
+      - id: feature
+        path: feature.md
+        template: feature.md
+        required: true
+    gate:
+      type: soft
+      checklist:
+        - "Scope and non-goals are explicit"
+    agent_context:
+      instructions: |
+        Write the spec in feature.md. Do not design, break tasks, or implement code.
+        This workflow stops at an approved task list.
+
+  - id: design
+    title: Plan
+    summary: Chosen approach, components, risks
+    kind: standard
+    skippable: false
+    artifacts:
+      - id: design
+        path: design.md
+        template: design.md
+        required: true
+    gate:
+      type: soft
+      checklist:
+        - "Approach chosen and risks noted"
+    agent_context:
+      instructions: |
+        Produce a concrete plan in design.md based on feature.md.
+        Do not leave template stubs empty — substantive content is required before sdd next.
+        Do not implement product code. This workflow has no implement stage.
+
+  - id: tasks
+    title: Tasks
+    summary: Break the plan into a task list
+    kind: standard
+    skippable: false
+    artifacts:
+      - id: tasks
+        path: tasks.md
+        template: tasks.md
+        required: true
+    gate:
+      type: soft
+    agent_context:
+      instructions: |
+        Break design.md into concrete tasks in tasks.md.
+        Do not implement product code. Review comes next.
+
+  - id: review
+    title: Review
+    summary: Approve the task list and stop
+    kind: standard
+    skippable: false
+    artifacts:
+      - id: review
+        path: review.md
+        template: review.md
+        required: true
+    gate:
+      type: hard
+      mode: human_approval
+      checklist:
+        - "Task list reviewed and approved"
+    agent_context:
+      instructions: |
+        Review feature.md, design.md, and tasks.md. Record the verdict in review.md.
+        Do not implement product code. After the person runs sdd gate approve, sdd complete ends the change.
+
+on_complete:
+  archive: false
+  domain_sync: never

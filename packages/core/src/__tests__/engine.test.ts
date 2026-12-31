@@ -296,6 +296,7 @@ on_complete:
       "enterprise-feature",
       "spike",
       "greenfield",
+      "plan",
       "team-software",
     ] as const) {
       const wf = await loadWorkflow(root, name);

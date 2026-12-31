@@ -167,6 +167,7 @@ The builder has an empty ask list. It drafts and hands on.
 | hotfix | intent | no stage on this workflow | implement, local_verify |
 | patch | intent | no stage on this workflow | acceptance, implement, local_verify |
 | feature | intent, clarify_intent, brainstorm | design, clarify_design | tasks, clarify_tasks, implement, local_verify |
+| plan | intent | design | tasks, review |
 | greenfield | vision, requirements, features | architecture | no stage on this workflow |
 | spike | intent, research, outcome | no stage on this workflow | no stage on this workflow |
 | enterprise-feature | feature, hl_arb, stories | lld, db_design, code_research | tasks, implement, local_verify |
@@ -289,7 +290,7 @@ Route tries these, in order:
 4. The workflow stage's `owner`, when a role file has that name.
 5. `Ask the human.` and `No rule matched.`
 
-The handoff writes an `Owner` line from that workflow field. Hotfix, patch, feature, greenfield, spike, and enterprise-feature leave the field unset. `team-software` sets it to the owner in the table above.
+The handoff writes an `Owner` line from that workflow field. Hotfix, patch, feature, plan, greenfield, spike, and enterprise-feature leave the field unset. `team-software` sets it to the owner in the table above.
 
 Workflow packs and the gate fields are in [Workflows](../reference/workflows). Commands are in the [CLI reference](../reference/cli).
 

@@ -1033,6 +1033,65 @@ stages:
     expect(helpOut).toContain("feature is a normal change");
   });
 
+  it("completes a planning-only change on the plan workflow (#194)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-cli-plan-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+
+    const listed = runSdd(root, ["workflows"]);
+    expect(listed.status, listed.stderr + listed.stdout).toBe(0);
+    expect(listed.stdout).toContain("plan");
+    expect(listed.stdout).toContain("Planning only");
+
+    const created = runSdd(root, [
+      "new",
+      "planning-only export handoff",
+      "-w",
+      "plan",
+      "-y",
+      "--no-agent",
+    ]);
+    expect(created.status, created.stderr + created.stdout).toBe(0);
+    const changeId = (await readdir(join(root, "changes"))).find((name) => !name.startsWith("."))!;
+    const changePath = join(root, "changes", changeId);
+    const meat =
+      "# Note\n\nThis planning-only change records scope, approach, tasks, and a review verdict with enough detail that the artifact is not an empty template stub.\n";
+
+    await writeFile(
+      join(changePath, "feature.md"),
+      `${meat}\n## Scope\n\nWrite the spec and stop.\n`,
+    );
+    expect(runSdd(root, ["next", "--no-agent"]).status).toBe(0);
+    await writeFile(
+      join(changePath, "design.md"),
+      `${meat}\n## Approach\n\nHand the task list over.\n`,
+    );
+    expect(runSdd(root, ["next", "--no-agent"]).status).toBe(0);
+    await writeFile(
+      join(changePath, "tasks.md"),
+      `${meat}\n## Breakdown\n\n- [ ] Write the handoff\n`,
+    );
+    const leftTasks = runSdd(root, ["next", "--no-agent"]);
+    expect(leftTasks.status, leftTasks.stderr + leftTasks.stdout).toBe(0);
+    expect(leftTasks.stderr + leftTasks.stdout).not.toContain("tasks are unchecked");
+
+    const skip = runSdd(root, ["skip", "implement", "-r", "planning only"]);
+    expect(skip.status).not.toBe(0);
+    expect(skip.stderr + skip.stdout).toMatch(/not found/);
+
+    await writeFile(join(changePath, "review.md"), `${meat}\n## Verdict\n\naccept\n`);
+    const blocked = runSdd(root, ["complete", "--no-agent"]);
+    expect(blocked.status).not.toBe(0);
+    expect(blocked.stderr + blocked.stdout).toMatch(/Hard gate|gate approve/i);
+
+    expect(
+      runSdd(root, ["gate", "approve", "-s", "review", "-n", "task list approved"]).status,
+    ).toBe(0);
+    const done = runSdd(root, ["complete", "--no-agent"]);
+    expect(done.status, done.stderr + done.stdout).toBe(0);
+    expect(await readFile(join(changePath, "meta.yaml"), "utf8")).toContain("status: completed");
+  });
+
   it("installs a team template and creates a role from one (#59)", async () => {
     const root = await mkdtemp(join(tmpdir(), "sdd-cli-team-"));
     temps.push(root);

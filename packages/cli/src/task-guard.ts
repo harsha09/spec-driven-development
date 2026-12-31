@@ -33,6 +33,7 @@ export async function enforceTaskProgress(input: {
     action: input.action,
     stageId: ctx.meta.stage,
     progress,
+    requireCheckedTasks: ctx.workflow.stages.some((stage) => stage.id === "implement"),
   });
   for (const warning of warnings) consola.warn(warning);
   if (!blocking.length) return;
