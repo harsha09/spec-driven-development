@@ -86,6 +86,16 @@ questions:
   it("treats a spec with no Open questions section as an empty list", () => {
     expect(parseOpenQuestionsMarkdown(FILLED_FEATURE)).toEqual([]);
   });
+
+  it("parses padded lines without a polynomial regex", () => {
+    const pad = " ".repeat(20_000);
+    const markdown = `# Feature\n\n## Open questions\n\n- id:${pad}Q1\n  question:${pad}Does export include archived rows?\n  owner:${pad}planner\n  status:${pad}open\n`;
+    const started = Date.now();
+    const parsed = parseOpenQuestionsMarkdown(markdown);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(parsed[0]?.id).toBe("Q1");
+    expect(parsed[0]?.owner).toBe("planner");
+  });
 });
 
 describe("planning gate", () => {

@@ -1,5 +1,6 @@
 import { join } from "pathe";
 import { parse as parseYaml } from "yaml";
+import { h2Title } from "./artifacts.js";
 import type { ChangeContext } from "./change-context.js";
 import { pathExists, readText, writeText, writeYaml } from "./fs.js";
 import type { RoleCommandResult } from "./role/types.js";
@@ -54,8 +55,90 @@ const PLAN_ARTIFACTS = new Set([
   "greenfield-architecture.md",
 ]);
 
-const EMPTY_SECTION = /^(?:no blocking questions remain\.?|none\.?|-|—|–|\d+\.?)$/i;
-const FIELD_LINE = /^(id|question|owner|answer|status|reason|decision|decision-ref)\s*:\s*(.*)$/i;
+const FIELD_KEYS = new Set([
+  "id",
+  "question",
+  "owner",
+  "answer",
+  "status",
+  "reason",
+  "decision",
+  "decision-ref",
+]);
+
+function isAsciiDigit(ch: string): boolean {
+  return ch >= "0" && ch <= "9";
+}
+
+/** Placeholder lines in the Open questions block. Linear scan, no regex. */
+function isEmptySection(text: string): boolean {
+  const trimmed = text.trim().toLowerCase();
+  if (!trimmed) return true;
+  if (trimmed === "-" || trimmed === "—" || trimmed === "–") return true;
+  if (trimmed === "none" || trimmed === "none.") return true;
+  if (trimmed === "no blocking questions remain" || trimmed === "no blocking questions remain.") {
+    return true;
+  }
+  let i = 0;
+  while (i < trimmed.length && isAsciiDigit(trimmed[i] ?? "")) i += 1;
+  if (i === 0) return false;
+  if (i === trimmed.length) return true;
+  return i === trimmed.length - 1 && trimmed[i] === ".";
+}
+
+function parseFieldLine(line: string): { key: string; value: string } | null {
+  const trimmed = line.trim();
+  const colon = trimmed.indexOf(":");
+  if (colon <= 0) return null;
+  const key = trimmed.slice(0, colon).trim().toLowerCase();
+  if (!FIELD_KEYS.has(key)) return null;
+  return { key, value: trimmed.slice(colon + 1).trim() };
+}
+
+function bulletRest(line: string): string | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 2) return null;
+  const mark = trimmed[0];
+  if (mark !== "-" && mark !== "*" && mark !== "+") return null;
+  const next = trimmed[1];
+  if (next !== " " && next !== "\t") return null;
+  return trimmed.slice(2).trim();
+}
+
+function isOpenQuestionsHeading(line: string): boolean {
+  const title = h2Title(line);
+  return title !== null && title.toLowerCase() === "open questions";
+}
+
+function isH2Line(line: string): boolean {
+  return h2Title(line) !== null;
+}
+
+/** First fenced yaml/yml block. Linear scan, no regex. */
+function extractYamlFence(text: string): string | null {
+  const start = text.indexOf("```");
+  if (start < 0) return null;
+  let i = start + 3;
+  const tag = text.slice(i, i + 4).toLowerCase();
+  if (tag.startsWith("yaml")) i += 4;
+  else if (tag.startsWith("yml")) i += 3;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  if (text[i] === "\r") i += 1;
+  if (text[i] === "\n") i += 1;
+  const end = text.indexOf("```", i);
+  if (end < 0) return null;
+  return text.slice(i, end);
+}
+
+function trimTrailingSpace(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    const ch = text[end - 1];
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") break;
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
 
 function ok(stdout = ""): RoleCommandResult {
   return { exitCode: 0, stdout };
@@ -83,7 +166,7 @@ function blankQuestion(): OpenQuestion {
 
 function finishQuestion(raw: OpenQuestion, index: number): OpenQuestion | null {
   const question = raw.question.trim();
-  if (!question || EMPTY_SECTION.test(question)) return null;
+  if (!question || isEmptySection(question)) return null;
   const id = raw.id.trim() || `Q${index + 1}`;
   let status = raw.status;
   if (!raw.status || !isStatus(raw.status)) {
@@ -117,14 +200,8 @@ function sectionBody(markdown: string, heading: string): string | null {
   const lines = markdown.split(/\r?\n/);
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
-    const title = lines[i]?.trim() ?? "";
-    if (
-      /^##\s+/.test(title) &&
-      title
-        .replace(/^##\s+/, "")
-        .trim()
-        .toLowerCase() === heading
-    ) {
+    const title = h2Title(lines[i] ?? "");
+    if (title && title.toLowerCase() === heading) {
       start = i + 1;
       break;
     }
@@ -133,7 +210,7 @@ function sectionBody(markdown: string, heading: string): string | null {
   const body: string[] = [];
   for (let i = start; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    if (/^##\s+/.test(line.trim()) && !line.trim().startsWith("###")) break;
+    if (isH2Line(line)) break;
     body.push(line);
   }
   return body.join("\n");
@@ -144,11 +221,11 @@ export function parseOpenQuestionsMarkdown(markdown: string): OpenQuestion[] {
   const body = sectionBody(markdown, "open questions");
   if (body == null) return [];
   const trimmed = body.trim();
-  if (!trimmed || EMPTY_SECTION.test(trimmed)) return [];
+  if (!trimmed || isEmptySection(trimmed)) return [];
 
-  const fence = trimmed.match(/```(?:ya?ml)?\s*([\s\S]*?)```/i);
-  if (fence?.[1]) {
-    return parseOpenQuestionsYaml(fence[1]);
+  const fence = extractYamlFence(trimmed);
+  if (fence != null) {
+    return parseOpenQuestionsYaml(fence);
   }
 
   const questions: OpenQuestion[] = [];
@@ -163,20 +240,19 @@ export function parseOpenQuestionsMarkdown(markdown: string): OpenQuestion[] {
   for (const rawLine of body.split(/\r?\n/)) {
     const line = rawLine.replace(/\t/g, "  ");
     const trimmedLine = line.trim();
-    if (!trimmedLine || EMPTY_SECTION.test(trimmedLine)) continue;
-    const bullet = trimmedLine.match(/^[-*+]\s+(.*)$/);
-    if (bullet) {
+    if (!trimmedLine || isEmptySection(trimmedLine)) continue;
+    const rest = bulletRest(trimmedLine);
+    if (rest != null) {
       flush();
       current = blankQuestion();
-      const rest = bullet[1] ?? "";
-      const field = rest.match(FIELD_LINE);
-      if (field) applyField(current, field[1] ?? "", field[2] ?? "");
+      const field = parseFieldLine(rest);
+      if (field) applyField(current, field.key, field.value);
       else current.question = rest;
       continue;
     }
-    const field = trimmedLine.match(FIELD_LINE);
+    const field = parseFieldLine(trimmedLine);
     if (field && current) {
-      applyField(current, field[1] ?? "", field[2] ?? "");
+      applyField(current, field.key, field.value);
     }
   }
   flush();
@@ -258,9 +334,9 @@ export function upsertOpenQuestionsMarkdown(markdown: string, incoming: OpenQues
   }
   const merged = [...byId.values()];
   const block = `## Open questions\n\n${renderOpenQuestionsMarkdown(merged)}`;
-  const heading = /^##\s+open questions\s*$/im;
-  if (!heading.test(markdown)) {
-    const trimmed = markdown.replace(/\s*$/, "");
+  const hasHeading = markdown.split(/\r?\n/).some((line) => isOpenQuestionsHeading(line));
+  if (!hasHeading) {
+    const trimmed = trimTrailingSpace(markdown);
     return `${trimmed}\n\n${block}`;
   }
   const lines = markdown.split(/\r?\n/);
@@ -268,16 +344,16 @@ export function upsertOpenQuestionsMarkdown(markdown: string, incoming: OpenQues
   let i = 0;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-    if (/^##\s+open questions\s*$/i.test(line.trim())) {
+    if (isOpenQuestionsHeading(line)) {
       out.push(
         "## Open questions",
         "",
-        ...renderOpenQuestionsMarkdown(merged).replace(/\n$/, "").split("\n"),
+        ...trimTrailingSpace(renderOpenQuestionsMarkdown(merged)).split("\n"),
       );
       i += 1;
       while (i < lines.length) {
         const next = lines[i] ?? "";
-        if (/^##\s+/.test(next.trim()) && !next.trim().startsWith("###")) break;
+        if (isH2Line(next)) break;
         i += 1;
       }
       continue;
@@ -285,7 +361,7 @@ export function upsertOpenQuestionsMarkdown(markdown: string, incoming: OpenQues
     out.push(line);
     i += 1;
   }
-  return `${out.join("\n").replace(/\s*$/, "")}\n`;
+  return `${trimTrailingSpace(out.join("\n"))}\n`;
 }
 
 export async function findSpecPath(changeDir: string): Promise<string | null> {
