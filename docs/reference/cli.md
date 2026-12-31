@@ -141,6 +141,12 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd help` | Short overview | First run |
 | `sdd doctor` | Health check, including native modules (`better-sqlite3`, `onnxruntime-node`) and `.sdd/sdd-pin.yaml` when that file exists | Stuck / setup |
 | `sdd doctor --strict` | Same check, but a pin that differs from this install exits non-zero | CI |
+| `sdd sandbox run --change <id> --argv '<json>'` | Run one argv in that change sandbox and store the log | Local verify |
+| `sdd sandbox stop --change <id>` | Stop the command running in that sandbox. The log stays. The check is not a pass | A long check |
+| `sdd sandbox inspect` | Print each lease with state `holder`, `dead`, `other`, or `unknown`, plus orphan holders that belong to this repository | After a crash or a busy port |
+| `sdd sandbox prune` | Drop dead lease rows and stop leaked holders that belong to this repository. Open sandboxes stay leased | Cleanup |
+
+On Windows, and in a pid namespace that cannot read another process command line, a holder is `unknown`. The lease is kept and the holder is not stopped.
 
 ### Greenfield / backlog
 

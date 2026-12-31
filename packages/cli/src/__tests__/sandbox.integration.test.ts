@@ -101,6 +101,8 @@ describe("sdd sandbox", () => {
     expect(help.stdout).toContain("run");
     expect(help.stdout).toContain("stop");
     expect(help.stdout).toContain("close");
+    expect(help.stdout).toContain("inspect");
+    expect(help.stdout).toContain("prune");
 
     const opened = runSdd(root, ["sandbox", "open", "--change", id]);
     expect(opened.status, opened.stderr + opened.stdout).toBe(0);

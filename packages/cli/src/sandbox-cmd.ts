@@ -1,8 +1,10 @@
 import {
   closeSandbox,
+  inspectSandboxes,
   listSandboxes,
   openSandbox,
   parseArgv,
+  pruneSandboxes,
   runInSandbox,
   stopSandboxCommand,
 } from "@structured-vibe-coding/core";
@@ -149,10 +151,35 @@ const stop = defineCommand({
   },
 });
 
+const inspect = defineCommand({
+  meta: {
+    name: "inspect",
+    description: "Print each lease with its holder state, plus orphan holders for this repository",
+  },
+  async run() {
+    await withProject(async ({ root }) => {
+      emit(await inspectSandboxes(root));
+    });
+  },
+});
+
+const prune = defineCommand({
+  meta: {
+    name: "prune",
+    description:
+      "Drop dead lease rows and stop leaked holders that belong to this repository. Open sandboxes stay leased.",
+  },
+  async run() {
+    await withProject(async ({ root }) => {
+      emit(await pruneSandboxes(root));
+    });
+  },
+});
+
 export const sandboxCmd = defineCommand({
   meta: {
     name: "sandbox",
-    description: "Open, list, run, stop, and close a git worktree for one change",
+    description: "Open, list, run, stop, close, inspect, and prune a git worktree for one change",
   },
   subCommands: {
     open,
@@ -160,5 +187,7 @@ export const sandboxCmd = defineCommand({
     run,
     stop,
     close,
+    inspect,
+    prune,
   },
 });

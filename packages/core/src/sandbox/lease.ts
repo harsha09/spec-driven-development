@@ -5,9 +5,15 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
+import {
+  LOCK_FRESH_MS_FOR_TESTS,
+  __setLockPauseAfterStaleReadForTests,
+  createLock,
+  releaseLock,
+} from "./lock.js";
 import { type SandboxProfile, profileEnv } from "./profile.js";
 
 const PORT_BASE = 45_000;
@@ -16,7 +22,6 @@ const PORT_MAX = 45_999;
 const PID_MAX = 2 ** 31 - 1;
 const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
-const LOCK_FRESH_MS = 1_000;
 const LEAVE = "A sandbox path cannot leave the repository.\n";
 const TABLE_FILE = "leases.json";
 const LOCK_FILE = ".lock-leases";
@@ -249,13 +254,15 @@ export interface BusyHolder {
 
 /** Every port holder this tool left running on this machine, in any repository. */
 export async function listPortHolders(): Promise<BusyHolder[]> {
-  const text = await psText(["-ww", "-axo", "pid=,command="]);
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const text = await psText(["-ww", "-axo", "pid=,uid=,command="]);
   if (text === null) return [];
   const found: BusyHolder[] = [];
   for (const line of text.split("\n")) {
-    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!match?.[1] || !match[2]) continue;
-    const command = match[2];
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!match?.[1] || !match[2] || !match[3]) continue;
+    if (uid !== null && Number(match[2]) !== uid) continue;
+    const command = match[3];
     if (!command.includes(HOLDER_MARK)) continue;
     const tail = /\s(\d+)\s+(sdd-holder:\S+)\s*$/.exec(command);
     if (!tail?.[1] || !tail[2]) continue;
@@ -282,7 +289,7 @@ export async function noFreePortMessage(live: LeaseRow[]): Promise<string> {
     .map(([pid, entry]) => `${pid} (port ${entry.port})`)
     .join(", ");
   const more = busy.length > BUSY_NAMED_MAX ? `, and ${busy.length - BUSY_NAMED_MAX} more` : "";
-  return `No free sandbox port. Busy holder pids: ${named}${more}. Stop a leaked holder with kill <pid>.\n`;
+  return `No free sandbox port. Busy holder pids: ${named}${more}. Stop a leaked holder with sdd sandbox prune.\n`;
 }
 
 async function stopHolder(pid: number, port: number, leaseId: string): Promise<void> {
@@ -305,14 +312,17 @@ async function stopHolder(pid: number, port: number, leaseId: string): Promise<v
   }
 }
 
-async function sandboxesDir(repo: string): Promise<{ path: string } | { error: string }> {
+async function sandboxesDir(
+  repo: string,
+  missing: "error" | "empty" = "error",
+): Promise<{ path: string } | { error: string } | { empty: true }> {
   const dir = join(repo, ".sdd", "sandboxes");
   let st: Stats;
   try {
     st = await lstat(dir);
   } catch (err) {
     if (!isEnoent(err)) throw err;
-    return { error: LEAVE };
+    return missing === "empty" ? { empty: true } : { error: LEAVE };
   }
   if (st.isSymbolicLink() || !st.isDirectory()) return { error: LEAVE };
   const real = await realpath(dir);
@@ -366,6 +376,7 @@ async function writeTable(dir: string, leases: LeaseRow[]): Promise<string | nul
   );
   try {
     await fh.writeFile(body, "utf8");
+    await fh.sync();
   } finally {
     await fh.close();
   }
@@ -373,86 +384,26 @@ async function writeTable(dir: string, leases: LeaseRow[]): Promise<string | nul
   return null;
 }
 
-async function removeStaleLockIfUnheld(lockPath: string, st: Stats): Promise<void> {
-  const raw = await readNoFollow(lockPath);
-  if (raw === null) return;
-  const expected = raw.trim();
-  if (expected === "") {
-    if (Date.now() - st.mtimeMs < LOCK_FRESH_MS) return;
-    const again = await readNoFollow(lockPath);
-    if (again?.trim() !== "") return;
+async function cleanStaleTemps(dir: string): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return;
+  }
+  const pattern = new RegExp(`^\\.${TABLE_FILE}\\.(\\d+)\\.tmp$`);
+  for (const name of names) {
+    const match = pattern.exec(name);
+    if (!match?.[1]) continue;
+    const pid = Number(match[1]);
+    if (processAlive(pid)) continue;
     try {
-      await unlink(lockPath);
+      await unlink(join(dir, name));
     } catch (err) {
       if (!isEnoent(err)) {
-        // Another writer claimed or refreshed the lock.
+        // Another writer may already have replaced the temp file.
       }
     }
-    return;
-  }
-  const pid = Number(expected);
-  if (processAlive(pid)) return;
-  const again = await readNoFollow(lockPath);
-  if (again?.trim() !== expected) return;
-  if (processAlive(pid)) return;
-  try {
-    await unlink(lockPath);
-  } catch (err) {
-    if (!isEnoent(err)) {
-      // Another writer claimed or refreshed the lock.
-    }
-  }
-}
-
-async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
-  let st: Stats | null = null;
-  try {
-    st = await lstat(lockPath);
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-  }
-  if (st?.isSymbolicLink() || (st && !st.isFile())) return "error";
-  if (st) {
-    const raw = await readNoFollow(lockPath);
-    if (raw === null) return "held";
-    const trimmed = raw.trim();
-    const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
-      return "held";
-    }
-    await removeStaleLockIfUnheld(lockPath, st);
-  }
-  try {
-    const fh = await open(
-      lockPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o644,
-    );
-    try {
-      await fh.writeFile(`${process.pid}\n`, "utf8");
-    } finally {
-      await fh.close();
-    }
-    return "ok";
-  } catch (err) {
-    if (isEnoent(err) || errnoCode(err) === "EEXIST") return "held";
-    return "error";
-  }
-}
-
-async function releaseLock(lockPath: string): Promise<void> {
-  try {
-    const st = await lstat(lockPath);
-    if (st.isSymbolicLink() || !st.isFile()) return;
-  } catch {
-    return;
-  }
-  const raw = await readNoFollow(lockPath);
-  if (raw?.trim() !== String(process.pid)) return;
-  try {
-    await unlink(lockPath);
-  } catch {
-    // A dead pid is stale on the next allocation.
   }
 }
 
@@ -597,8 +548,9 @@ export async function allocateLease(
   profile: SandboxProfile,
 ): Promise<SandboxLease | { error: string }> {
   const sandboxes = await sandboxesDir(repo);
-  if ("error" in sandboxes) return sandboxes;
+  if (!("path" in sandboxes)) return "error" in sandboxes ? sandboxes : { error: LEAVE };
   const locked = await withAllocationLock(sandboxes.path, async () => {
+    await cleanStaleTemps(sandboxes.path);
     const loaded = await readTable(sandboxes.path);
     if ("error" in loaded) return loaded;
     const live = await reclaimDead(loaded);
@@ -646,8 +598,9 @@ export async function allocateLease(
 
 export async function releaseLease(repo: string, id: string): Promise<string | null> {
   const sandboxes = await sandboxesDir(repo);
-  if ("error" in sandboxes) return sandboxes.error;
+  if (!("path" in sandboxes)) return "error" in sandboxes ? sandboxes.error : LEAVE;
   const locked = await withAllocationLock(sandboxes.path, async () => {
+    await cleanStaleTemps(sandboxes.path);
     const loaded = await readTable(sandboxes.path);
     if ("error" in loaded) return loaded.error;
     const own = loaded.find((row) => row.id === id);
@@ -666,16 +619,149 @@ export async function releaseLease(repo: string, id: string): Promise<string | n
   return locked.error;
 }
 
+export interface InspectedLease {
+  id: string;
+  port: number;
+  portEnd: number;
+  buildSlot: number;
+  buildDir: string;
+  pid: number;
+  state: HolderState;
+}
+
+export interface LeaseInspection {
+  leases: InspectedLease[];
+  orphans: BusyHolder[];
+}
+
+async function knownSandboxIds(dir: string, leases: LeaseRow[]): Promise<Set<string>> {
+  const ids = new Set(leases.map((row) => row.id));
+  try {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.isSymbolicLink()) ids.add(entry.name);
+    }
+  } catch {
+    // The table ids are enough when the directory cannot be listed.
+  }
+  return ids;
+}
+
+function orphansForRepo(
+  holders: BusyHolder[],
+  leases: InspectedLease[],
+  knownIds: Set<string>,
+): BusyHolder[] {
+  const live = new Set(
+    leases.filter((row) => row.state === "holder" || row.state === "unknown").map((row) => row.pid),
+  );
+  return holders.filter((holder) => {
+    if (!holder.leaseId || !knownIds.has(holder.leaseId)) return false;
+    return !live.has(holder.pid);
+  });
+}
+
+/** Each lease row with its holder state, plus orphan holders that belong to this repository. */
+export async function inspectLeases(repo: string): Promise<LeaseInspection | { error: string }> {
+  const sandboxes = await sandboxesDir(repo, "empty");
+  if ("empty" in sandboxes) return { leases: [], orphans: [] };
+  if ("error" in sandboxes) return sandboxes;
+  const locked = await withAllocationLock(sandboxes.path, async () => {
+    const loaded = await readTable(sandboxes.path);
+    if ("error" in loaded) return loaded;
+    const snapshot = await psSnapshot();
+    const leases: InspectedLease[] = [];
+    for (const row of loaded) {
+      leases.push({
+        ...row,
+        state: await holderState(row.pid, row.port, row.id, snapshot ?? undefined),
+      });
+    }
+    const knownIds = await knownSandboxIds(sandboxes.path, loaded);
+    return { leases, orphans: orphansForRepo(await listPortHolders(), leases, knownIds) };
+  });
+  return locked;
+}
+
+/**
+ * Drop dead or reused lease rows, stop holders named in `stopIds`, and stop orphan
+ * holders whose token matches this repository. Live sandboxes stay leased.
+ */
+export async function pruneLeases(
+  repo: string,
+  stopIds: Iterable<string> = [],
+): Promise<{ dropped: number; stopped: number } | { error: string }> {
+  const sandboxes = await sandboxesDir(repo, "empty");
+  if ("empty" in sandboxes) return { dropped: 0, stopped: 0 };
+  if ("error" in sandboxes) return sandboxes;
+  const stop = new Set(stopIds);
+  const locked = await withAllocationLock(sandboxes.path, async () => {
+    await cleanStaleTemps(sandboxes.path);
+    const loaded = await readTable(sandboxes.path);
+    if ("error" in loaded) return loaded;
+    const snapshot = await psSnapshot();
+    const kept: LeaseRow[] = [];
+    let stopped = 0;
+    for (const row of loaded) {
+      const state = await holderState(row.pid, row.port, row.id, snapshot ?? undefined);
+      if (stop.has(row.id) && (state === "holder" || state === "unknown")) {
+        if (state === "holder") {
+          await stopHolder(row.pid, row.port, row.id);
+          const after = await holderState(row.pid, row.port, row.id);
+          if (after === "holder" || after === "unknown") {
+            kept.push(row);
+            continue;
+          }
+          stopped += 1;
+        } else {
+          kept.push(row);
+        }
+      } else if (state === "holder" || state === "unknown") {
+        kept.push(row);
+      }
+    }
+    const dropped = loaded.length - kept.length;
+    const inspected: InspectedLease[] = [];
+    for (const row of kept) {
+      inspected.push({
+        ...row,
+        state: await holderState(row.pid, row.port, row.id, snapshot ?? undefined),
+      });
+    }
+    const knownIds = await knownSandboxIds(sandboxes.path, loaded);
+    for (const orphan of orphansForRepo(await listPortHolders(), inspected, knownIds)) {
+      if (!orphan.leaseId) continue;
+      await stopHolder(orphan.pid, orphan.port, orphan.leaseId);
+      if (!(await isHolder(orphan.pid, orphan.port, orphan.leaseId))) stopped += 1;
+    }
+    const written = await writeTable(sandboxes.path, kept);
+    if (written) return { error: written };
+    return { dropped, stopped };
+  });
+  return locked;
+}
+
 /** @internal Exported for drift and holder-shape tests. */
 export const __leaseListenScriptForTests = LISTEN_SCRIPT;
 export const __leaseHolderMarkForTests = HOLDER_MARK;
-export const __leaseLockFreshMsForTests = LOCK_FRESH_MS;
+export const __leaseLockFreshMsForTests = LOCK_FRESH_MS_FOR_TESTS;
 
 /** @internal Try to create the allocation lock file (for stale-lock unit tests). */
 export async function __tryCreateAllocationLockForTests(
   lockPath: string,
 ): Promise<"ok" | "held" | "error"> {
   return createLock(lockPath);
+}
+
+/** @internal Release a lock this process holds (for stale-lock unit tests). */
+export async function __releaseAllocationLockForTests(lockPath: string): Promise<void> {
+  await releaseLock(lockPath);
+}
+
+/** @internal Pause after a stale lock is observed (for lock interleaving tests). */
+export function __setLeaseLockPauseAfterStaleReadForTests(
+  pause: (() => Promise<void>) | null,
+): void {
+  __setLockPauseAfterStaleReadForTests(pause);
 }
 
 /** @internal Holder argv matching (prefix-collision tests). */
