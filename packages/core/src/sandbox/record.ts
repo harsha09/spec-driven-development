@@ -9,7 +9,15 @@ import { isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
 import { loadChangeMeta } from "../change-context.js";
 import { loadConfig } from "../config.js";
-import { type SandboxLease, allocateLease, releaseLease } from "./lease.js";
+import {
+  type LeaseInspection,
+  type SandboxLease,
+  allocateLease,
+  inspectLeases,
+  pruneLeases,
+  releaseLease,
+} from "./lease.js";
+import { createLock, releaseLock } from "./lock.js";
 import { type SandboxProfile, loadSandboxProfile } from "./profile.js";
 
 const RECORD_FILE = "record.json";
@@ -102,6 +110,10 @@ function fail(stdout: string): SandboxCommandResult {
   return { exitCode: 1, stdout };
 }
 
+function errnoCode(err: unknown): string {
+  return err && typeof err === "object" && "code" in err ? String(err.code) : "";
+}
+
 function isEnoent(err: unknown): boolean {
   return !!err && typeof err === "object" && "code" in err && err.code === "ENOENT";
 }
@@ -183,99 +195,11 @@ async function readNoFollow(file: string): Promise<string | null> {
 
 const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
-const LOCK_FRESH_MS = 1_000;
-
-const PID_MAX = 2 ** 31 - 1;
-
-function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-    if (code === "ESRCH") return false;
-    if (code === "EPERM") return true;
-    return false;
-  }
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function errnoCode(err: unknown): string {
-  return err && typeof err === "object" && "code" in err ? String(err.code) : "";
-}
-
-/** Exclusive per-id lock. A dead holder's pid is stale and the file can be taken. */
-async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
-  let st: Stats | null = null;
-  try {
-    st = await lstat(lockPath);
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-  }
-  if (st?.isSymbolicLink() || (st && !st.isFile())) return "error";
-  if (st) {
-    const raw = await readNoFollow(lockPath);
-    if (raw === null) return "held";
-    const trimmed = raw.trim();
-    const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
-      return "held";
-    }
-    const expected = trimmed;
-    const again = await readNoFollow(lockPath);
-    if (again?.trim() !== expected) return "held";
-    if (expected === "") {
-      try {
-        await unlink(lockPath);
-      } catch (err) {
-        if (!isEnoent(err)) return "held";
-      }
-    } else if (!processAlive(Number(expected))) {
-      try {
-        await unlink(lockPath);
-      } catch (err) {
-        if (!isEnoent(err)) return "held";
-      }
-    }
-  }
-  try {
-    const fh = await open(
-      lockPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o644,
-    );
-    try {
-      await fh.writeFile(`${process.pid}\n`, "utf8");
-    } finally {
-      await fh.close();
-    }
-    return "ok";
-  } catch (err) {
-    if (isEnoent(err) || errnoCode(err) === "EEXIST") return "held";
-    return "error";
-  }
-}
-
-async function releaseLock(lockPath: string): Promise<void> {
-  try {
-    const st = await lstat(lockPath);
-    if (st.isSymbolicLink() || !st.isFile()) return;
-  } catch {
-    return;
-  }
-  const raw = await readNoFollow(lockPath);
-  if (raw?.trim() !== String(process.pid)) return;
-  try {
-    await unlink(lockPath);
-  } catch {
-    // The next open treats a dead pid as stale.
-  }
 }
 
 async function withSandboxLock(
@@ -778,6 +702,57 @@ export async function listSandboxes(projectRoot: string): Promise<SandboxCommand
   }
   if (lines.length === 0) return ok("No sandboxes.\n");
   return ok(`${lines.join("\n")}\n`);
+}
+
+function formatInspection(inspection: LeaseInspection): string {
+  const lines: string[] = [];
+  for (const row of inspection.leases) {
+    lines.push(`${row.id} ${row.state} pid ${row.pid} port ${row.port}`);
+  }
+  for (const orphan of inspection.orphans) {
+    lines.push(`orphan pid ${orphan.pid} port ${orphan.port} id ${orphan.leaseId ?? "?"}`);
+  }
+  if (lines.length === 0) return "No leases.\n";
+  return `${lines.join("\n")}\n`;
+}
+
+export async function inspectSandboxes(projectRoot: string): Promise<SandboxCommandResult> {
+  const repo = await realpath(projectRoot);
+  const inspection = await inspectLeases(repo);
+  if ("error" in inspection) return fail(inspection.error);
+  return ok(formatInspection(inspection));
+}
+
+async function stopIdsForRepo(repo: string): Promise<string[]> {
+  const sandboxes = await anchor(repo, [".sdd", "sandboxes"], false);
+  if (!sandboxes.ok) return [];
+  const stop = new Set<string>();
+  const live = new Set<string>();
+  for (const entry of await readdir(sandboxes.path, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (sandboxIdError(entry.name)) continue;
+    const record = await readRecord(join(sandboxes.path, entry.name));
+    if (!record || record === "bad" || record.status === "closed" || record.status === "failed") {
+      stop.add(entry.name);
+    } else {
+      live.add(entry.name);
+    }
+  }
+  const inspection = await inspectLeases(repo);
+  if (!("error" in inspection)) {
+    for (const row of inspection.leases) {
+      if (!live.has(row.id)) stop.add(row.id);
+    }
+  }
+  return [...stop];
+}
+
+export async function pruneSandboxes(projectRoot: string): Promise<SandboxCommandResult> {
+  const repo = await realpath(projectRoot);
+  const pruned = await pruneLeases(repo, await stopIdsForRepo(repo));
+  if ("error" in pruned) return fail(pruned.error);
+  if (pruned.dropped === 0 && pruned.stopped === 0) return ok("Nothing to prune.\n");
+  return ok(`Pruned ${pruned.dropped} leases. Stopped ${pruned.stopped} holders.\n`);
 }
 
 async function hasLocalEdits(

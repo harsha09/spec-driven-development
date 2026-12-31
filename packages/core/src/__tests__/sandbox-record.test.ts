@@ -20,11 +20,13 @@ import {
   closeSandbox,
   createChange,
   initProject,
+  inspectSandboxes,
   listSandboxes,
   loadChangeMeta,
   loadConfig,
   openSandbox,
   pathExists,
+  pruneSandboxes,
   rejectWrite,
   saveChangeMeta,
 } from "../index.js";
@@ -694,8 +696,32 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     ]);
     expect(message.startsWith("No free sandbox port.")).toBe(true);
     expect(message).toContain(`${record.leasePid} (port ${record.port})`);
-    expect(message).toContain("kill <pid>");
+    expect(message).toContain("sdd sandbox prune");
     expect(message.endsWith("\n")).toBe(true);
+  });
+
+  it("inspects lease holder state and prunes a leaked holder", async () => {
+    const root = await gitRepo();
+    const id = await addChange(root, "Inspect prune");
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const record = await readRecord(root, id);
+    seenHolders.add(record.leasePid);
+
+    const inspected = await inspectSandboxes(root);
+    expect(inspected.exitCode).toBe(0);
+    expect(inspected.stdout).toContain(`${id} holder pid ${record.leasePid} port ${record.port}`);
+
+    const kept = await pruneSandboxes(root);
+    expect(kept.stdout).toBe("Nothing to prune.\n");
+    expect(isRunning(record.leasePid)).toBe(true);
+
+    await rm(join(root, ".sdd", "sandboxes", id), { recursive: true, force: true });
+    const pruned = await pruneSandboxes(root);
+    expect(pruned.exitCode, pruned.stdout).toBe(0);
+    expect(pruned.stdout).toMatch(/^Pruned \d+ leases\. Stopped \d+ holders\.\n$/);
+    expect(await waitUntilGone(record.leasePid), "prune stops the leaked holder").toBe(true);
+    const empty = await inspectSandboxes(root);
+    expect(empty.stdout).toBe("No leases.\n");
   });
 
   it("records the isolation profile and lists it", async () => {

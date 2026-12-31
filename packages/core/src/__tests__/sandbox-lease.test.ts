@@ -1,17 +1,23 @@
-import { mkdtemp, unlink, utimes, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "pathe";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "tsup";
 import { describe, expect, it } from "vitest";
 import {
   __leaseHolderMarkForTests,
   __leaseListenScriptForTests,
   __leaseLockFreshMsForTests,
   __looksLikeHolderForTests,
+  __releaseAllocationLockForTests,
   __setLeaseCommandProbeForTests,
   __tryCreateAllocationLockForTests,
   holderState,
   processAlive,
 } from "../sandbox/lease.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
 
 describe("sandbox lease internals", () => {
   it("keeps HOLDER_MARK in sync with LISTEN_SCRIPT", () => {
@@ -83,7 +89,67 @@ describe("sandbox lease internals", () => {
     const stale = new Date(Date.now() - __leaseLockFreshMsForTests - 5_000);
     await utimes(lockPath, stale, stale);
     expect(await __tryCreateAllocationLockForTests(lockPath)).toBe("ok");
-    await unlink(lockPath);
+    await __releaseAllocationLockForTests(lockPath);
+  });
+
+  it("takes a lock whose pid is alive but whose command line changed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdd-lease-lock-reuse-"));
+    const lockPath = join(dir, ".lock-leases");
+    await writeFile(lockPath, `${process.pid}\nnot-the-lock-holder\n`);
+    expect(await __tryCreateAllocationLockForTests(lockPath)).toBe("ok");
+    const body = await readFile(lockPath, "utf8");
+    expect(body.startsWith(`${process.pid}\n`)).toBe(true);
+    expect(body).not.toContain("not-the-lock-holder");
+    await __releaseAllocationLockForTests(lockPath);
+  });
+
+  it("lets only one waiter claim a stale allocation lock", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdd-lease-lock-race-"));
+    const lockPath = join(dir, ".lock-leases");
+    await writeFile(lockPath, "999999\n");
+    const results = await Promise.all(
+      Array.from({ length: 16 }, () => __tryCreateAllocationLockForTests(lockPath)),
+    );
+    expect(results.filter((result) => result === "ok")).toHaveLength(1);
+    await __releaseAllocationLockForTests(lockPath);
+  });
+
+  it("lets only one process hold a stale allocation lock", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdd-lease-lock-proc-"));
+    const lockPath = join(dir, ".lock-leases");
+    const heldPath = join(dir, "held");
+    const outDir = join(dir, "worker");
+    await writeFile(lockPath, "999999\n");
+    await build({
+      entry: [join(here, "sandbox-lock-race-worker.ts")],
+      outDir,
+      format: ["esm"],
+      dts: false,
+      clean: true,
+      silent: true,
+      splitting: false,
+      noExternal: [/.*/],
+    });
+    const worker = join(outDir, "sandbox-lock-race-worker.js");
+
+    function runWorker(): Promise<{ status: number | null; stderr: string }> {
+      return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [worker, lockPath, heldPath, "50"], {
+          stdio: ["ignore", "ignore", "pipe"],
+        });
+        let stderr = "";
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString();
+        });
+        child.on("error", reject);
+        child.on("close", (status) => resolve({ status, stderr }));
+      });
+    }
+
+    const results = await Promise.all([runWorker(), runWorker(), runWorker(), runWorker()]);
+    for (const result of results) {
+      expect(result.status, result.stderr).toBe(0);
+    }
   });
 
   it("reads pid 1 with an injected probe without assuming privilege", async () => {
