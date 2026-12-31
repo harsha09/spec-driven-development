@@ -145,6 +145,37 @@ async function readThroughGh(input: {
   );
 }
 
+async function waitForCallLog(callsPath: string, needle: string): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 8_000) {
+    try {
+      if ((await readFile(callsPath, "utf8")).includes(needle)) return;
+    } catch {
+      // The fake gh has not written the log yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`fake gh did not log ${needle}`);
+}
+
+async function readHungGh(input: {
+  connector: string;
+  record: string;
+}): Promise<{ exitCode: number; stdout: string; calls: string }> {
+  const root = await tempRoot();
+  const callsPath = join(root, "calls.txt");
+  return withFakeGh(root, { hang: true }, async () => {
+    const pending = readConnector({
+      verb: "read",
+      connector: input.connector,
+      record: input.record,
+      ghDeadlineMs: 4_000,
+    });
+    await waitForCallLog(callsPath, "run view 42");
+    return pending;
+  });
+}
+
 async function writeBuilder(root: string, routines: string): Promise<void> {
   const path = join(root, ".sdd", "roles", "builder.md");
   await mkdir(join(root, ".sdd", "roles"), { recursive: true });
@@ -542,17 +573,11 @@ describe("sdd role connector", () => {
 
   it("kills a hung gh and reports the run unreadable", async () => {
     const started = Date.now();
-    // The deadline starts when gh is spawned. A tiny fake gh script can take a few hundred ms to
-    // start on macOS (first run of a new file is scanned), so 200 ms killed it before it logged
-    // its call. 1.5 s is long enough to start and still far below the fake's 60 s sleep, which
-    // is what proves the hung process is killed.
-    const hung = await readThroughGh({
+    const hung = await readHungGh({
       connector: "github-actions",
       record: "42",
-      hang: true,
-      ghDeadlineMs: 1500,
     });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(hung.exitCode).toBe(1);
     expect(hung.stdout).toBe("GitHub Actions run 42 could not be read.");
     expect(hung.stdout.toLowerCase()).not.toMatch(/success|green/);
@@ -780,10 +805,12 @@ describe("sdd role routine", () => {
     expect(host.stdout).not.toContain("was not found");
 
     const started = Date.now();
-    const hung = await withFakeGh(root, { hang: true }, () =>
-      runRoutine(root, "builder", "read-run-42", undefined, undefined, 200),
-    );
-    expect(Date.now() - started).toBeLessThan(2000);
+    const hung = await withFakeGh(root, { hang: true }, async () => {
+      const pending = runRoutine(root, "builder", "read-run-42", undefined, undefined, 4_000);
+      await waitForCallLog(join(root, "calls.txt"), "run view 42");
+      return pending;
+    });
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(hung.exitCode).toBe(1);
     expect(hung.stdout).toBe("GitHub Actions run 42 could not be read.");
     expect(hung.calls).toContain("run view 42");
