@@ -27,6 +27,24 @@ Specs can look long, but **git markdown is the right default**:
 
 Save **tokens on product source code** with `sdd context` (local AST) or **external MCP sources** ([guide](../guides/mcp)), not by inventing a private format for intent/design.
 
+## Open questions
+
+A spec can carry one `Open questions` list. Each entry has an id, the question, an owner (a person or a role), an answer, and a status: `open`, `answered`, `needs-owner-call`, or `deferred`. A deferred entry needs a `reason`. An answered entry can point at a decision record with `decision: <id>`.
+
+Edit the block in the spec, or keep the same fields in `open-questions.yaml` in the change pack:
+
+```markdown
+## Open questions
+
+- id: Q1
+  question: Does export include archived rows?
+  owner: planner
+  answer:
+  status: open
+```
+
+A spec with no `Open questions` section still works. `sdd check` lists the entries. `sdd status` shows deferred questions and their reasons. Leaving the spec, and moving into the plan, stops while any question is `open` or `needs-owner-call`, or while a deferred question has no reason. The stop names the question and its owner. Answers from the clarify step are written onto this same list.
+
 ## Layout
 
 ```text

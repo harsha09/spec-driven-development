@@ -2,6 +2,7 @@ import { join } from "pathe";
 import { incompleteArtifactReason } from "./artifacts.js";
 import { type ChangeContext, buildContext, saveChangeMeta } from "./change-context.js";
 import { pathExists, readText } from "./fs.js";
+import { planningEntryErrors } from "./open-questions.js";
 import { HUMAN_SIGNOFF_COMMAND, checkHumanSignoff } from "./role/signoff.js";
 import type { Config, Stage } from "./schemas.js";
 import { nowIso } from "./slug.js";
@@ -102,6 +103,9 @@ export async function canLeaveStage(
 
   // Never leave an incomplete prior stage (e.g. landed on tasks with empty design)
   errors.push(...(await incompletePriorStageErrors(ctx)));
+
+  // Shared planning entry: open questions block leaving the spec and entering the plan.
+  errors.push(...(await planningEntryErrors(ctx)));
 
   const showOptionalSkipHint = pendingOptionalStageIds(ctx.workflow, ctx.meta).length > 0;
   errors.push(

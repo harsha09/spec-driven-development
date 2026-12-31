@@ -477,7 +477,32 @@ describe("confirmed answers are kept apart from proposed ones", () => {
   it("later stages see an unconfirmed answer flagged", async () => {
     const { root, fake } = await pending();
     await runGuide(root, { acceptDefault: true, model: fake.model });
-    await runGuide(root, { noClarify: true, model: fake.model });
+    const blocked = await runGuide(root, { noClarify: true, model: fake.model });
+    expect(blocked.stdout).toMatch(/needs-owner-call|Cannot start planning/);
+    const dir = await activeChange(root);
+    const specPath = join(dir, "feature.md");
+    const spec = await readFile(specPath, "utf8");
+    await writeFile(
+      specPath,
+      spec.replace(
+        /status: needs-owner-call/g,
+        "status: deferred\n  reason: Owner will confirm after planning notes.",
+      ),
+      "utf8",
+    );
+    const yamlPath = join(dir, "open-questions.yaml");
+    if (await pathExists(yamlPath)) {
+      const yaml = await readFile(yamlPath, "utf8");
+      await writeFile(
+        yamlPath,
+        yaml.replace(
+          /status: needs-owner-call/g,
+          "status: deferred\n    reason: Owner will confirm after planning notes.",
+        ),
+        "utf8",
+      );
+    }
+    await runGuide(root, { model: fake.model });
     const flagged = fake.draftPrompts.filter((prompt) =>
       prompt.includes("[unconfirmed: proposed, the person has not confirmed it]"),
     );

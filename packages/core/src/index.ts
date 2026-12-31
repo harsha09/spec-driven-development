@@ -143,3 +143,23 @@ export {
   DecisionRecordSchema,
 } from "./decisions.js";
 export type { DecisionCheckResult, DecisionHistoryEntry, DecisionRecord } from "./decisions.js";
+export {
+  OPEN_QUESTIONS_FILE,
+  OPEN_QUESTION_STATUSES,
+  blockingQuestionErrors,
+  findSpecPath,
+  formatOpenQuestionStatusLines,
+  isBlockingQuestion,
+  isPlanStage,
+  isSpecStage,
+  landClarifyAnswersInSpec,
+  loadOpenQuestions,
+  parseOpenQuestionsMarkdown,
+  parseOpenQuestionsYaml,
+  planningEntryErrors,
+  renderOpenQuestionsMarkdown,
+  runOpenQuestionsCheck,
+  syncOpenQuestionsOntoSpec,
+  upsertOpenQuestionsMarkdown,
+} from "./open-questions.js";
+export type { ClarifyLandingState, OpenQuestion, OpenQuestionStatus } from "./open-questions.js";

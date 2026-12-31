@@ -16,6 +16,7 @@ import {
 } from "../fs.js";
 import { recordManifestFiles } from "../generated.js";
 import { initProject } from "../init.js";
+import { syncOpenQuestionsOntoSpec } from "../open-questions.js";
 import { changePath, templatesDir } from "../paths.js";
 import {
   type KindRead,
@@ -428,7 +429,8 @@ async function templateHeadings(root: string, template: string | undefined): Pro
   const headings: string[] = [];
   for (const line of (await readText(path)).split(/\r?\n/)) {
     const title = h2Title(line);
-    if (title) headings.push(title);
+    // Optional structured list. A missing or stub section does not block the draft.
+    if (title && title.toLowerCase() !== "open questions") headings.push(title);
   }
   return headings;
 }
@@ -462,6 +464,17 @@ async function readyArtifacts(
 async function writeOne(abs: string, body: string): Promise<void> {
   await ensureDir(join(abs, ".."));
   await writeText(abs, body);
+  const name = abs.replace(/\\/g, "/").split("/").pop() ?? "";
+  if (
+    name === "feature.md" ||
+    name === "intent.md" ||
+    name === "requirements.md" ||
+    name === "vision.md" ||
+    name === "stories.md" ||
+    name === "story.md"
+  ) {
+    await syncOpenQuestionsOntoSpec(join(abs, ".."));
+  }
 }
 
 function optionalStage(stage: Stage): boolean {
