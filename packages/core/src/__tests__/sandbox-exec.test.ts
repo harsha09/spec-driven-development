@@ -92,6 +92,16 @@ async function project(): Promise<string> {
   return root;
 }
 
+async function commitSandboxFile(root: string, id: string, name: string): Promise<string> {
+  const worktree = join(root, ".sdd", "sandboxes", id, "worktree");
+  await writeFile(join(worktree, name), `${name}\n`);
+  await git(worktree, ["add", name]);
+  await git(worktree, ["commit", "-m", name]);
+  const head = await sandboxHeadSha(worktree);
+  if (!head) throw new Error("sandbox HEAD missing");
+  return head;
+}
+
 async function addChange(root: string, title: string): Promise<string> {
   const config = await loadConfig(root);
   const ctx = await createChange({
@@ -287,6 +297,12 @@ describe("sandbox command log", () => {
     expect(log.exitCode).toBe(0);
     expect(log.headSha).toMatch(/^[0-9a-f]{40}$/);
     expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    const latest = JSON.parse(
+      await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+    ) as { kind: string };
+    expect(latest.kind).toBe("run");
+    expect(await sandboxLogMatchesHead(root, id)).toBe(true);
     expect((await closeSandbox(root, id)).exitCode).toBe(0);
   });
 
@@ -330,6 +346,135 @@ describe("sandbox command log", () => {
 
     const done = await completeChange(root, config, id);
     expect(done.ctx.meta.status).toBe("completed");
+  });
+
+  it("re-verifies a filled results page across sandbox commits and a later run", async () => {
+    const root = await project();
+    const id = await addChange(root, "Sandbox verify lifecycle");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const resultsPath = join(root, "changes", id, "local-test-results.md");
+    await writeFile(resultsPath, "# Human notes\n\nKeep this context.\n");
+
+    const firstHead = await sandboxHeadSha(join(root, ".sdd", "sandboxes", id, "worktree"));
+    const first = await runLocalVerify(root, config, id);
+    expect(first.ok, first.reason).toBe(true);
+    const afterFirst = await readFile(resultsPath, "utf8");
+    expect(afterFirst).toContain(`head_sha="${firstHead}"`);
+    expect(afterFirst.split("\n")[10]).toContain(`head_sha="${firstHead}"`);
+
+    const secondHead = await commitSandboxFile(root, id, "sandbox-b.txt");
+    expect(secondHead).not.toBe(firstHead);
+    const second = await runLocalVerify(root, config, id);
+    expect(second.ok, second.reason).toBe(true);
+    const afterSecond = await readFile(resultsPath, "utf8");
+    expect(afterSecond).toContain("# Human notes\n\nKeep this context.");
+    expect(afterSecond).toContain(
+      `<!-- sdd:verify-superseded stage="local_verify" head_sha="${firstHead}" result_count="1" -->`,
+    );
+    expect(afterSecond).toContain(
+      `<!-- sdd:verify stage="local_verify" head_sha="${secondHead}" result_count="1" -->`,
+    );
+
+    const again = await runLocalVerify(root, config, id);
+    expect(again.ok, again.reason).toBe(true);
+    const afterAgain = await readFile(resultsPath, "utf8");
+    expect(afterAgain.match(/## Latest run \(/g)).toHaveLength(3);
+    expect(afterAgain.match(/<!-- sdd:verify stage="local_verify"/g)).toHaveLength(1);
+    expect(afterAgain).toContain(`head_sha="${secondHead}"`);
+
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+    const leaveAfterRun = await canLeaveStage(await buildContext(root, config, id), config, root);
+    expect(leaveAfterRun.ok, leaveAfterRun.errors.join("\n")).toBe(true);
+
+    const thirdHead = await commitSandboxFile(root, id, "sandbox-c.txt");
+    expect(thirdHead).not.toBe(secondHead);
+    const blocked = await canLeaveStage(await buildContext(root, config, id), config, root);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.errors.join("\n")).toContain("sandbox log");
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    expect(await sandboxLogMatchesHead(root, id)).toBe(false);
+
+    const third = await runLocalVerify(root, config, id);
+    expect(third.ok, third.reason).toBe(true);
+    const thirdMeta = await buildContext(root, config, id);
+    expect(thirdMeta.meta.verify_results?.local_verify?.head_sha).toBe(thirdHead);
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    const latest = JSON.parse(
+      await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+    ) as { kind: string; headSha: string };
+    expect(latest.kind).toBe("run");
+    expect(latest.headSha).toBe(thirdHead);
+    expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+
+    const done = await completeChange(root, config, id);
+    expect(done.ctx.meta.status).toBe("completed");
+  });
+
+  it("lets complete succeed after a passing verify and a later sandbox run", async () => {
+    const root = await project();
+    const id = await addChange(root, "Verify then sandbox run");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    await commitSandboxFile(root, id, "sandbox-b.txt");
+    const verified = await runLocalVerify(root, config, id);
+    expect(verified.ok, verified.reason).toBe(true);
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    const latest = JSON.parse(
+      await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+    ) as { kind: string };
+    expect(latest.kind).toBe("run");
+    expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+    const done = await completeChange(root, config, id);
+    expect(done.ctx.meta.status).toBe("completed");
+  });
+
+  it("re-verifies when an older live marker is still on the results page", async () => {
+    const root = await project();
+    const id = await addChange(root, "Older live marker");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const resultsPath = join(root, "changes", id, "local-test-results.md");
+    await writeFile(resultsPath, "# Human notes\n\nKeep this context.\n");
+    const firstHead = await sandboxHeadSha(join(root, ".sdd", "sandboxes", id, "worktree"));
+    expect((await runLocalVerify(root, config, id)).ok).toBe(true);
+    await commitSandboxFile(root, id, "sandbox-b.txt");
+    expect((await runLocalVerify(root, config, id)).ok).toBe(true);
+    const report = await readFile(resultsPath, "utf8");
+    await writeFile(
+      resultsPath,
+      report.replace(
+        `sdd:verify-superseded stage="local_verify" head_sha="${firstHead}"`,
+        `sdd:verify stage="local_verify" head_sha="${firstHead}"`,
+      ),
+    );
+    const again = await runLocalVerify(root, config, id);
+    expect(again.ok, again.reason).toBe(true);
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
+  });
+
+  it("still rejects a latest results marker that does not match metadata", async () => {
+    const root = await project();
+    const id = await addChange(root, "Latest marker mismatch");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const resultsPath = join(root, "changes", id, "local-test-results.md");
+    await writeFile(resultsPath, "# Human notes\n\nKeep this context.\n");
+    expect((await runLocalVerify(root, config, id)).ok).toBe(true);
+    const report = await readFile(resultsPath, "utf8");
+    const head = (await buildContext(root, config, id)).meta.verify_results?.local_verify?.head_sha;
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    await writeFile(
+      resultsPath,
+      report.replace(`head_sha="${head}"`, `head_sha="${"a".repeat(40)}"`),
+    );
+    await expect(runLocalVerify(root, config, id)).rejects.toThrow(/SHA mismatch/);
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
   });
 
   it("syncs recorded verify SHAs to the open sandbox HEAD", async () => {

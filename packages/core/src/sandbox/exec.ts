@@ -106,13 +106,7 @@ async function writeLog(
   return `.sdd/sandboxes/${changeId}/${LOG_DIR}/${LATEST}`;
 }
 
-export async function readLatestSandboxLog(
-  projectRoot: string,
-  changeId: string,
-): Promise<SandboxLog | null> {
-  const loaded = await loadReadySandbox(projectRoot, changeId);
-  if ("error" in loaded || "missing" in loaded) return null;
-  const file = join(loaded.recordDir, LOG_DIR, LATEST);
+async function readLogFile(file: string): Promise<SandboxLog | null> {
   try {
     const st = await lstat(file);
     if (st.isSymbolicLink() || !st.isFile()) return null;
@@ -130,13 +124,52 @@ export async function readLatestSandboxLog(
   }
 }
 
+export async function readLatestSandboxLog(
+  projectRoot: string,
+  changeId: string,
+): Promise<SandboxLog | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if ("error" in loaded || "missing" in loaded) return null;
+  return readLogFile(join(loaded.recordDir, LOG_DIR, LATEST));
+}
+
+/** Newest verify log. A later `sandbox run` must not hide a passing verify. */
+export async function readLatestVerifyLog(
+  projectRoot: string,
+  changeId: string,
+): Promise<SandboxLog | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if ("error" in loaded || "missing" in loaded) return null;
+  const dir = join(loaded.recordDir, LOG_DIR);
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return null;
+  }
+  let best: SandboxLog | null = null;
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const log = await readLogFile(join(dir, name));
+    if (!log || log.kind !== "verify") continue;
+    if (
+      !best ||
+      log.endedAt > best.endedAt ||
+      (log.endedAt === best.endedAt && log.startedAt > best.startedAt)
+    ) {
+      best = log;
+    }
+  }
+  return best;
+}
+
 export async function sandboxLogMatchesHead(
   projectRoot: string,
   changeId: string,
 ): Promise<boolean> {
   const loaded = await loadReadySandbox(projectRoot, changeId);
   if ("error" in loaded || "missing" in loaded) return false;
-  const log = await readLatestSandboxLog(projectRoot, changeId);
+  const log = await readLatestVerifyLog(projectRoot, changeId);
   if (!log || log.kind !== "verify" || log.stopped || log.exitCode !== 0 || !log.headSha) {
     return false;
   }

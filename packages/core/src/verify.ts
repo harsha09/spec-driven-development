@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { join } from "pathe";
 import { buildContext, saveChangeMeta } from "./change.js";
 import { ensureDir, pathExists, readText, writeText } from "./fs.js";
-import { readLatestSandboxLog, writeSandboxVerifyLog } from "./sandbox/exec.js";
+import { readLatestVerifyLog, writeSandboxVerifyLog } from "./sandbox/exec.js";
 import { loadSandboxProfile, profileEnv } from "./sandbox/profile.js";
 import { loadReadySandbox, resolveVerifyHeadSha, sandboxHeadSha } from "./sandbox/record.js";
 import type { Config } from "./schemas.js";
@@ -89,6 +89,24 @@ function isToolGeneratedResults(content: string): boolean {
   }
   if (/\bTODO\b/.test(trimmed)) return true;
   return false;
+}
+
+const VERIFY_MARKER =
+  /<!-- sdd:verify stage="([^"]+)" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\d+)" -->/gi;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Keep earlier sandbox run sections, but stop treating their markers as current. */
+function supersedeStageMarkers(content: string, stageId: string): string {
+  const pattern = new RegExp(
+    `<!-- sdd:verify stage="${escapeRegExp(stageId)}" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\\d+)" -->`,
+    "gi",
+  );
+  return content.replace(pattern, (marker) =>
+    marker.replace("sdd:verify ", "sdd:verify-superseded "),
+  );
 }
 
 const STATUS_LABEL: Record<VerifyStatus, string> = {
@@ -202,11 +220,17 @@ export async function runLocalVerify(
   const summaryPath = join(ctx.path, "local-test-results.md");
   if (await pathExists(summaryPath)) {
     const existing = await readText(summaryPath);
-    const markerPattern =
-      /<!-- sdd:verify stage="([^"]+)" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\d+)" -->/gi;
-    for (const marker of existing.matchAll(markerPattern)) {
-      const line = existing.slice(0, marker.index).split("\n").length;
+    VERIFY_MARKER.lastIndex = 0;
+    const markers = [...existing.matchAll(VERIFY_MARKER)];
+    const latestByStage = new Map<string, number>();
+    markers.forEach((marker, index) => {
+      latestByStage.set(marker[1]!, index);
+    });
+    for (const [index, marker] of markers.entries()) {
       const reportStage = marker[1]!;
+      // An open sandbox keeps earlier run sections. Only the latest marker is current.
+      if (sandboxReady && latestByStage.get(reportStage) !== index) continue;
+      const line = existing.slice(0, marker.index).split("\n").length;
       const reportSha = marker[2]!.toLowerCase();
       const reportResult = ctx.meta.verify_results?.[reportStage];
       if (!reportResult) {
@@ -298,7 +322,7 @@ export async function runLocalVerify(
     await writeSandboxVerifyLog(projectRoot, changeId, results, headSha);
   }
   if (sandboxReady && status === "pass") {
-    const log = await readLatestSandboxLog(projectRoot, changeId);
+    const log = await readLatestVerifyLog(projectRoot, changeId);
     const sandboxSha = await sandboxHeadSha(sandbox.worktree);
     if (
       !log ||
@@ -337,6 +361,7 @@ export async function runLocalVerify(
       // Appending "no commands configured" hides the notes under a second summary.
     } else {
       // Preserve substantial user notes; append a dated latest-run section
+      const prior = sandboxReady ? supersedeStageMarkers(existing, stage.id) : existing;
       const stamp = nowIso();
       const append = [
         ``,
@@ -358,7 +383,7 @@ export async function runLocalVerify(
         }
         append.push("");
       }
-      await writeText(summaryPath, existing.trimEnd() + "\n" + append.join("\n"));
+      await writeText(summaryPath, prior.trimEnd() + "\n" + append.join("\n"));
     }
     // Opt-in evidence: also dump a dated run snapshot under evidence
     if (evidenceDir) {
