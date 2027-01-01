@@ -1,29 +1,51 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import { join } from "pathe";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   advanceStage,
   buildContext,
   canLeaveStage,
+  closeSandbox,
   createChange,
   formatChangeStatus,
   initProject,
   landClarifyAnswersInSpec,
   loadConfig,
   loadOpenQuestions,
+  openSandbox,
   parseOpenQuestionsMarkdown,
   parseOpenQuestionsYaml,
+  runLocalVerify,
   runOpenQuestionsCheck,
   skipStage,
 } from "../index.js";
+
+const exec = promisify(execFile);
 
 const temps: string[] = [];
 
 afterEach(async () => {
   while (temps.length) {
     const dir = temps.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (!dir) continue;
+    try {
+      const raw = await readFile(join(dir, ".sdd", "sandboxes", "leases.json"), "utf8");
+      const parsed = JSON.parse(raw) as { leases?: { pid?: number }[] };
+      for (const row of parsed.leases ?? []) {
+        if (!row.pid) continue;
+        try {
+          process.kill(row.pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    } catch {
+      // No lease table.
+    }
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -42,7 +64,7 @@ const OPEN_BLOCK = `
   status: open
 `;
 
-async function featureProject() {
+async function featureProject(workflowName = "feature") {
   const root = await mkdtemp(join(tmpdir(), "sdd-oq-"));
   temps.push(root);
   await initProject({ projectRoot: root, agents: false });
@@ -51,9 +73,24 @@ async function featureProject() {
     projectRoot: root,
     config,
     title: "Export report rows",
-    workflowName: "feature",
+    workflowName,
   });
   return { root, config, ctx };
+}
+
+async function gitRepo(): Promise<string> {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "sdd-oq-sandbox-"));
+  temps.push(root);
+  await initProject({ projectRoot: root, agents: false });
+  await exec("git", ["init", "-b", "main"], { cwd: root });
+  await exec("git", ["config", "user.email", "sdd-test@example.com"], { cwd: root });
+  await exec("git", ["config", "user.name", "sdd test"], { cwd: root });
+  await exec("git", ["config", "commit.gpgsign", "false"], { cwd: root });
+  await exec("git", ["config", "core.fsmonitor", "false"], { cwd: root });
+  await writeFile(join(root, "README.md"), "keep\n");
+  await exec("git", ["add", "README.md"], { cwd: root });
+  await exec("git", ["commit", "-m", "start"], { cwd: root });
+  return root;
 }
 
 describe("open questions format", () => {
@@ -190,5 +227,92 @@ describe("planning gate", () => {
     expect(body).toContain("status: answered");
     const loaded = await loadOpenQuestions(ctx.path);
     expect(loaded[0]?.status).toBe("answered");
+  });
+
+  it("blocks the plan workflow while a spec question is open", async () => {
+    const { root, config, ctx } = await featureProject("plan");
+    expect(ctx.workflow.stages.some((stage) => stage.id === "implement")).toBe(false);
+    await writeFile(join(ctx.path, "feature.md"), `${FILLED_FEATURE}${OPEN_BLOCK}`, "utf8");
+    const check = await canLeaveStage(await buildContext(root, config, ctx.id), config, root);
+    expect(check.ok).toBe(false);
+    expect(check.errors.join("\n")).toContain("Does export include archived rows?");
+    expect(check.errors.join("\n")).toContain("planner");
+    await expect(advanceStage(root, config, ctx.id)).rejects.toThrow(/archived rows/);
+
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Open questions
+
+- id: Q1
+  question: Does export include archived rows?
+  owner: planner
+  answer: Archived rows stay out of this export.
+  status: answered
+`,
+      "utf8",
+    );
+    const advanced = await advanceStage(root, config, ctx.id);
+    expect(advanced.to).toBe("design");
+  });
+
+  it("still blocks planning when a sandbox is open, and sandbox verify still runs", async () => {
+    const root = await gitRepo();
+    const config = await loadConfig(root);
+    const ctx = await createChange({
+      projectRoot: root,
+      config,
+      title: "Export report rows",
+      workflowName: "feature",
+    });
+    expect((await openSandbox(root, ctx.id)).exitCode).toBe(0);
+    await writeFile(join(ctx.path, "feature.md"), `${FILLED_FEATURE}${OPEN_BLOCK}`, "utf8");
+    const blocked = await canLeaveStage(await buildContext(root, config, ctx.id), config, root);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.errors.join("\n")).toContain("Does export include archived rows?");
+    expect(blocked.errors.join("\n")).toContain("planner");
+
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Open questions
+
+- id: Q1
+  question: Does export include archived rows?
+  owner: planner
+  answer: Archived rows stay out of this export.
+  status: answered
+`,
+      "utf8",
+    );
+    await skipStage(root, config, ctx.id, "clarify_intent", "clear");
+    await skipStage(root, config, ctx.id, "brainstorm", "one approach");
+    expect((await advanceStage(root, config, ctx.id)).to).toBe("design");
+
+    await writeFile(
+      join(ctx.path, "design.md"),
+      "# Design\n\nExport the filtered rows as CSV from the report query. The download includes only the current filter and writes one file per request.\n",
+      "utf8",
+    );
+    await skipStage(root, config, ctx.id, "clarify_design", "design is clear");
+    expect((await advanceStage(root, config, ctx.id)).to).toBe("tasks");
+    await writeFile(
+      join(ctx.path, "tasks.md"),
+      "# Tasks\n\nBreak the export into small steps.\n\n- [x] Read the filtered report rows\n- [x] Write those rows as CSV\n",
+      "utf8",
+    );
+    await skipStage(root, config, ctx.id, "clarify_tasks", "tasks are clear");
+    expect((await advanceStage(root, config, ctx.id)).to).toBe("implement");
+    expect((await advanceStage(root, config, ctx.id)).to).toBe("local_verify");
+    const beforeVerify = await canLeaveStage(
+      await buildContext(root, config, ctx.id),
+      config,
+      root,
+    );
+    expect(beforeVerify.errors.join("\n")).toMatch(/sandbox log/);
+    const verified = await runLocalVerify(root, config, ctx.id);
+    expect(verified.stageId).toBe("local_verify");
+    expect(verified.reason).toMatch(/no verify commands/);
+    expect((await closeSandbox(root, ctx.id, { force: true })).exitCode).toBe(0);
   });
 });
