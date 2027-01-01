@@ -1,6 +1,6 @@
 ---
 title: Built-in sdd workflows
-description: Default Spec-Driven Development workflow packs — hotfix, patch, feature, greenfield, spike, enterprise-feature, team-software — plus the roles, duties, and the stage each duty follows.
+description: Default Spec-Driven Development workflow packs — hotfix, patch, feature, plan, greenfield, spike, enterprise-feature, team-software — plus the roles, duties, and the stage each duty follows.
 ---
 
 # Built-in workflows
@@ -30,6 +30,7 @@ sdd new "Fix null pointer on empty list" -y
 | **`hotfix`** | Typos, tiny fixes, renames | intent → implement → local_verify |
 | **`patch`** | Small bugs / scoped fixes | intent → acceptance → implement → local_verify |
 | **`feature`** | Normal product features | intent → optional clarify/brainstorm → design → optional clarify → tasks → optional clarify → implement → local_verify |
+| **`plan`** | Spec, plan, and task list with no code | intent (spec) → design (plan) → tasks → review (hard gate) |
 | **`greenfield`** | New product from a one-line idea | vision → requirements → features → architecture (then `sdd backlog start F-001`) |
 | **`spike`** | Time-boxed research / PoC | intent → research → outcome |
 | **`enterprise-feature`** | Platform / regulated / multi-team work | feature → hl_arb (hard gate) → lld → db_design → code_research → stories → tasks → implement → local_verify |
@@ -47,9 +48,30 @@ sdd backlog start F-001
 
 See [Greenfield guide](../guides/greenfield).
 
+## Planning only
+
+When the job is a spec, a plan, and a task list, start `plan`. It uses the same spec file as `feature` (`feature.md` on stage `intent`) and the same plan file (`design.md` on stage `design`), then `tasks.md` and `review.md`. There is no `implement` or `local_verify` stage. After the review note is filled, approve the hard gate and complete:
+
+```bash
+sdd new "Hand off the export task list" -w plan -y
+# fill feature.md
+sdd next
+# fill design.md
+sdd next
+# fill tasks.md
+sdd next
+# fill review.md
+sdd gate approve -s review -n "task list approved"
+sdd complete
+```
+
+Open boxes in `tasks.md` stay open: they are the handoff list, and this workflow has no `implement` stage. `sdd next` and `sdd complete` do not require `--allow-unchecked` for that reason.
+
+A project initialized by an older `sdd` copies `plan` with `sdd init --here --force`.
+
 ## How recommendation works
 
-`sdd new` scores keywords and complexity hints in the title (e.g. “typo” → hotfix, “ARB” / “migration” → enterprise-feature). You can always force `-w <name>`. `team-software` is selected by name, or when the title contains `team-software`. It is one stage pack.
+`sdd new` scores keywords and complexity hints in the title (e.g. “typo” → hotfix, “ARB” / “migration” → enterprise-feature). You can always force `-w <name>`. Start planning-only work with `-w plan`. `team-software` is selected by name, or when the title contains `team-software`. It is one stage pack.
 
 ## Roles, duties, and the workflow they follow
 
@@ -83,13 +105,14 @@ A stage id outside those lists takes its duty from where it sits in that workflo
 
 ### Which duty follows which stage
 
-`sdd setup -w <workflow>` gives each role the stages of that one workflow. A stage id is shared, so a role that lists `intent` also matches `hotfix`, `patch`, `feature`, and `spike`.
+`sdd setup -w <workflow>` gives each role the stages of that one workflow. A stage id is shared, so a role that lists `intent` also matches `hotfix`, `patch`, `feature`, `plan`, and `spike`.
 
 | Workflow | Planner (planning) | Architect (architecture) | Builder (construction) |
 |----------|--------------------|--------------------------|------------------------|
 | hotfix | intent | no stage on this workflow | implement, local_verify |
 | patch | intent | no stage on this workflow | acceptance, implement, local_verify |
 | feature | intent, clarify_intent, brainstorm | design, clarify_design | tasks, clarify_tasks, implement, local_verify |
+| plan | intent | design | tasks, review |
 | greenfield | vision, requirements, features | architecture | no stage on this workflow |
 | spike | intent, research, outcome | no stage on this workflow | no stage on this workflow |
 | enterprise-feature | feature, hl_arb, stories | lld, db_design, code_research | tasks, implement, local_verify |
@@ -154,7 +177,7 @@ A role prepares the page. The person signs with `sdd team signoff`. Every `team-
 4. The workflow stage's `owner`, when a role file has that name.
 5. `Ask the human.` and `No rule matched.`
 
-The handoff writes `Owner` from the workflow stage's `owner` field. Hotfix, patch, feature, greenfield, spike, and enterprise-feature leave that field unset, so the handoff has no Owner line. `team-software` sets it to the owner in the table above.
+The handoff writes `Owner` from the workflow stage's `owner` field. Hotfix, patch, feature, plan, greenfield, spike, and enterprise-feature leave that field unset, so the handoff has no Owner line. `team-software` sets it to the owner in the table above.
 
 ## Stage owners
 

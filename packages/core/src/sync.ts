@@ -1,7 +1,7 @@
 import { join } from "pathe";
 import { buildContext, saveChangeMeta } from "./change.js";
 import { pathExists, readText, writeText } from "./fs.js";
-import { getHeadSha } from "./git-head.js";
+import { resolveVerifyHeadSha } from "./sandbox/record.js";
 import type { Config } from "./schemas.js";
 
 const VERIFY_MARKER =
@@ -21,7 +21,8 @@ export async function syncChangeHead(
   changeId: string,
   opts?: { headSha?: string | null },
 ): Promise<SyncChangeResult> {
-  const headSha = opts?.headSha !== undefined ? opts.headSha : await getHeadSha(projectRoot);
+  const headSha =
+    opts?.headSha !== undefined ? opts.headSha : await resolveVerifyHeadSha(projectRoot, changeId);
   if (!headSha) throw new Error("Cannot sync: Git HEAD is unavailable in this project.");
 
   const ctx = await buildContext(projectRoot, config, changeId);

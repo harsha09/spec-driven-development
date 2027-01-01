@@ -51,6 +51,7 @@ import {
   refreshActiveAgentContext,
   resolveChangeId,
   resolveStatusChange,
+  resolveVerifyHeadSha,
   runGuide,
   runLocalVerify,
   runSetupStep,
@@ -468,6 +469,8 @@ const status = defineCommand({
       if (verifiedHead?.[1].head_sha) {
         consola.log(`Verified HEAD (${verifiedHead[0]}): ${verifiedHead[1].head_sha}`);
       }
+      const currentHead = await resolveVerifyHeadSha(root, id);
+      if (currentHead) consola.log(`Current HEAD: ${currentHead}`);
       consola.log("");
     });
   },

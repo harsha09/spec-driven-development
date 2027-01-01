@@ -18,7 +18,7 @@ Commit `.sdd/config.yaml`, workflows, templates, `protocol.md`, `memory/`, and c
 
 The `ask_human_when` entries in a role file are triggers, not questions. `sdd go` asks the role, or the model behind it, to check the request against its triggers and for other real gaps: scope, users, edge cases, acceptance, constraints. A clear request gets no question.
 
-- **Capped and one at a time.** At most `clarify.max_questions` questions in a whole change, set in the workflow file (`hotfix` and `patch` 2, `spike` 3, `feature`, `greenfield`, `enterprise-feature` and `team-software` 5, 3 when a workflow sets none). A team template can carry a fallback in `.sdd/team.yaml` (`clarify.max_questions`, 0 to 5). Each question names its gap and carries a proposed default.
+- **Capped and one at a time.** At most `clarify.max_questions` questions in a whole change, set in the workflow file (`hotfix` and `patch` 2, `spike` 3, `feature`, `plan`, `greenfield`, `enterprise-feature` and `team-software` 5, 3 when a workflow sets none). A team template can carry a fallback in `.sdd/team.yaml` (`clarify.max_questions`, 0 to 5). Each question names its gap and carries a proposed default.
 - **Where it runs.** A workflow with a clarify stage runs the check when that stage starts. A workflow without one checks once before its first drafting stage. The stage is skipped, with the reason, when there are no gaps.
 - **Confirmed and proposed.** A typed answer or an accepted default is `confirmed`. A default that nobody confirmed, for example after `--no-clarify`, stays `proposed`. The clarify page lists them apart, later prompts flag the unconfirmed ones, and `sdd go` and `sdd gate` print how many are unconfirmed.
 - **No repeats.** Questions and answers are kept in `.sdd/role-runs/guide.yaml` and in the change pack as `clarify.yaml`, so a question already answered is never asked again after a restart.
@@ -96,7 +96,7 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd status --list` | All open changes | Several PRs |
 | `sdd list` | Ids, titles, and status for open and archived changes | Find an id |
 | `sdd list --status completed` | Only changes in that status (`in_progress`, `completed`, `blocked`, `abandoned`) | Filter |
-| `sdd sync <change>` | Update recorded verification SHAs to local `git rev-parse HEAD` | After a new commit |
+| `sdd sync <change>` | Update recorded verification SHAs to the open sandbox HEAD, or to the project `git rev-parse HEAD` when no sandbox is open | After a new commit |
 | `sdd check` | Decision references, open questions on the spec, optional forbidden personal-data scan on git-tracked files (path and line only—never the matched literal), persona validation, and backport twin state for the active change (`-c` / `--change`) | Before push or merge |
 | `sdd metrics` | Find agent session logs for this project in each host's default location (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Grok `~/.grok/sessions/`), import only new usage, then print the change report. Matches logs to this repo by working directory and to a change by a recorded session or launch window, then by phase time. Running it twice gives the same totals. `--change <id>` limits it to one change; `--all` covers every change. When nothing is found it lists every place searched. Only usage fields (model, token counts, timestamps, session id) are read; prompt and response text is never read into storage. | Review token use |
 | `sdd metrics import <session-log>` | Import measured Claude Code or Codex JSONL, a Grok `usage.json`, or a Grok session directory into the active change; use `--change <id>` for another change | Review token use |
@@ -141,6 +141,12 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd help` | Short overview | First run |
 | `sdd doctor` | Health check, including native modules (`better-sqlite3`, `onnxruntime-node`) and `.sdd/sdd-pin.yaml` when that file exists | Stuck / setup |
 | `sdd doctor --strict` | Same check, but a pin that differs from this install exits non-zero | CI |
+| `sdd sandbox run --change <id> --argv '<json>'` | Run one argv in that change sandbox and store the log. A later run does not replace the verify log for the current HEAD | Local verify |
+| `sdd sandbox stop --change <id>` | Stop the command running in that sandbox. The log stays. The check is not a pass | A long check |
+| `sdd sandbox inspect` | Print each lease with state `holder`, `dead`, `other`, or `unknown`, plus orphan holders that belong to this repository | After a crash or a busy port |
+| `sdd sandbox prune` | Drop dead lease rows and stop leaked holders that belong to this repository. Open sandboxes stay leased | Cleanup |
+
+On Windows, and in a pid namespace that cannot read another process command line, a holder is `unknown`. The lease is kept and the holder is not stopped.
 
 ### Greenfield / backlog
 
@@ -179,7 +185,7 @@ version: 0.25.0
 
 `sdd --version` adds one line when the pin differs, including the install command. `sdd doctor` prints the same mismatch as a warning. `sdd doctor --strict` exits non-zero on a mismatch. A missing pin is not an error.
 
-`sdd next` out of `tasks` or `implement`, and `sdd complete`, record task and verify-checklist counts on the change and in `sdd status` / `sdd report`. Open tasks or an unticked verify checklist stop the command. Set `policy.task_checks: warn` in `.sdd/config.yaml` to print the counts and continue. `--allow-unchecked` is the one-command override. A clean `git status` while leaving `implement` is a warning, and is skipped outside a git repo.
+`sdd next` out of `tasks` or `implement`, and `sdd complete`, record task and verify-checklist counts on the change and in `sdd status` / `sdd report`. Open tasks or an unticked verify checklist stop the command. A workflow with no `implement` stage, such as `plan`, keeps the task list as a handoff, so open boxes do not stop `sdd next` or `sdd complete`. Set `policy.task_checks: warn` in `.sdd/config.yaml` to print the counts and continue. `--allow-unchecked` is the one-command override. A clean `git status` while leaving `implement` is a warning, and is skipped outside a git repo.
 
 Turn AI off for one command: `--no-agent` or `SDD_NO_AGENT=1`. The change is still saved and the handoff is still written. The search index is not rebuilt by walking every file, so the process exits once that save finishes. Run `sdd search` when you want a full index.
 Set up with no AI host at all: `sdd init --here --no-agent`. This installs no host files and no `AGENTS.md`, never prompts, and leaves nothing for commands to launch.
@@ -218,7 +224,7 @@ Embeddings are off by default. Set `embeddings: true` in `.sdd/search.yaml` to d
 
 Related change specs and memory pages can be packed as a short extractive summary. The active change and code stay full. The keyword index is unchanged. Repeated searches are cached in `.sdd/index.db`, and search text does not gain a cache banner.
 
-`sdd sync <change>` only updates local change metadata and SDD-marked verification output. It does not create a commit or update a hosted PR body; verify checks recorded SHA/count references before reporting PASS. Run the relevant checks on the new commit before treating a sync as fresh test evidence.
+`sdd sync <change>` only updates local change metadata and SDD-marked verification output. It does not create a commit or update a hosted PR body; verify checks recorded SHA/count references before reporting PASS. When a sandbox is open, those SHAs are the sandbox worktree HEAD. After a sandbox commit, run `sdd verify` so the commands run again on the new HEAD. A filled results page keeps earlier run sections; verify marks those older markers superseded and checks the latest marker for the stage. Run the relevant checks on the new commit before treating a sync as fresh test evidence.
 
 ## Stage gates
 

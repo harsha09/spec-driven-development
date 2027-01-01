@@ -1,6 +1,6 @@
 /**
  * One sandbox record and its git worktree. Opening also leases a port range
- * and a build slot. This slice does not run a command in the worktree.
+ * and a build slot. Commands run through `sandbox/exec.ts`.
  */
 import { spawn } from "node:child_process";
 import { constants, type Stats } from "node:fs";
@@ -9,7 +9,16 @@ import { isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
 import { loadChangeMeta } from "../change-context.js";
 import { loadConfig } from "../config.js";
-import { type SandboxLease, allocateLease, releaseLease } from "./lease.js";
+import { getHeadSha } from "../git-head.js";
+import {
+  type LeaseInspection,
+  type SandboxLease,
+  allocateLease,
+  inspectLeases,
+  pruneLeases,
+  releaseLease,
+} from "./lease.js";
+import { createLock, releaseLock } from "./lock.js";
 import { type SandboxProfile, loadSandboxProfile } from "./profile.js";
 
 const RECORD_FILE = "record.json";
@@ -54,6 +63,12 @@ const SandboxRecordSchema = z.preprocess(
         env: ["PATH"],
         caches: [],
         network: [],
+        commands: [],
+        boot: null,
+        ready: null,
+        drive: null,
+        screens: [],
+        checks: [],
       },
     };
   },
@@ -81,6 +96,12 @@ const SandboxRecordSchema = z.preprocess(
           env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)),
           caches: z.array(z.string()),
           network: z.array(z.string()),
+          commands: z.array(z.string()).default([]),
+          boot: z.string().nullable().default(null),
+          ready: z.string().nullable().default(null),
+          drive: z.string().nullable().default(null),
+          screens: z.array(z.string()).default([]),
+          checks: z.array(z.string()).default([]),
         })
         .strict(),
     })
@@ -100,6 +121,10 @@ function ok(stdout: string): SandboxCommandResult {
 
 function fail(stdout: string): SandboxCommandResult {
   return { exitCode: 1, stdout };
+}
+
+function errnoCode(err: unknown): string {
+  return err && typeof err === "object" && "code" in err ? String(err.code) : "";
 }
 
 function isEnoent(err: unknown): boolean {
@@ -183,99 +208,11 @@ async function readNoFollow(file: string): Promise<string | null> {
 
 const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
-const LOCK_FRESH_MS = 1_000;
-
-const PID_MAX = 2 ** 31 - 1;
-
-function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-    if (code === "ESRCH") return false;
-    if (code === "EPERM") return true;
-    return false;
-  }
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function errnoCode(err: unknown): string {
-  return err && typeof err === "object" && "code" in err ? String(err.code) : "";
-}
-
-/** Exclusive per-id lock. A dead holder's pid is stale and the file can be taken. */
-async function createLock(lockPath: string): Promise<"ok" | "held" | "error"> {
-  let st: Stats | null = null;
-  try {
-    st = await lstat(lockPath);
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-  }
-  if (st?.isSymbolicLink() || (st && !st.isFile())) return "error";
-  if (st) {
-    const raw = await readNoFollow(lockPath);
-    if (raw === null) return "held";
-    const trimmed = raw.trim();
-    const fresh = Date.now() - st.mtimeMs < LOCK_FRESH_MS;
-    if ((trimmed === "" && fresh) || (trimmed !== "" && processAlive(Number(trimmed)))) {
-      return "held";
-    }
-    const expected = trimmed;
-    const again = await readNoFollow(lockPath);
-    if (again?.trim() !== expected) return "held";
-    if (expected === "") {
-      try {
-        await unlink(lockPath);
-      } catch (err) {
-        if (!isEnoent(err)) return "held";
-      }
-    } else if (!processAlive(Number(expected))) {
-      try {
-        await unlink(lockPath);
-      } catch (err) {
-        if (!isEnoent(err)) return "held";
-      }
-    }
-  }
-  try {
-    const fh = await open(
-      lockPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o644,
-    );
-    try {
-      await fh.writeFile(`${process.pid}\n`, "utf8");
-    } finally {
-      await fh.close();
-    }
-    return "ok";
-  } catch (err) {
-    if (isEnoent(err) || errnoCode(err) === "EEXIST") return "held";
-    return "error";
-  }
-}
-
-async function releaseLock(lockPath: string): Promise<void> {
-  try {
-    const st = await lstat(lockPath);
-    if (st.isSymbolicLink() || !st.isFile()) return;
-  } catch {
-    return;
-  }
-  const raw = await readNoFollow(lockPath);
-  if (raw?.trim() !== String(process.pid)) return;
-  try {
-    await unlink(lockPath);
-  } catch {
-    // The next open treats a dead pid as stale.
-  }
 }
 
 async function withSandboxLock(
@@ -651,6 +588,13 @@ async function resume(
   return ok(`Sandbox ${id} is ${record.status}.\n`);
 }
 
+let openPauseAfterLease: (() => Promise<void>) | null = null;
+
+/** @internal Pause after the lease is allocated and before record.json is written. */
+export function __setSandboxOpenPauseForTests(pause: (() => Promise<void>) | null): void {
+  openPauseAfterLease = pause;
+}
+
 async function createFresh(
   repo: string,
   recordReal: string,
@@ -663,6 +607,7 @@ async function createFresh(
   if (kind === "ours" && (await worktreeHead(recordReal)) !== base.sha) return fail(stale(id));
   const lease = await allocateLease(repo, id, profile);
   if ("error" in lease) return fail(lease.error);
+  if (openPauseAfterLease) await openPauseAfterLease();
   if (kind === "ours") {
     const ready: SandboxRecord = {
       id,
@@ -780,6 +725,67 @@ export async function listSandboxes(projectRoot: string): Promise<SandboxCommand
   return ok(`${lines.join("\n")}\n`);
 }
 
+function formatInspection(inspection: LeaseInspection): string {
+  const lines: string[] = [];
+  for (const row of inspection.leases) {
+    lines.push(`${row.id} ${row.state} pid ${row.pid} port ${row.port}`);
+  }
+  for (const orphan of inspection.orphans) {
+    lines.push(`orphan pid ${orphan.pid} port ${orphan.port} id ${orphan.leaseId ?? "?"}`);
+  }
+  if (lines.length === 0) return "No leases.\n";
+  return `${lines.join("\n")}\n`;
+}
+
+export async function inspectSandboxes(projectRoot: string): Promise<SandboxCommandResult> {
+  const repo = await realpath(projectRoot);
+  const inspection = await inspectLeases(repo);
+  if ("error" in inspection) return fail(inspection.error);
+  return ok(formatInspection(inspection));
+}
+
+async function stopIdsForRepo(repo: string): Promise<string[]> {
+  const sandboxes = await anchor(repo, [".sdd", "sandboxes"], false);
+  if (!sandboxes.ok) return [];
+  const stop = new Set<string>();
+  const folders = new Set<string>();
+  for (const entry of await readdir(sandboxes.path, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (sandboxIdError(entry.name)) continue;
+    folders.add(entry.name);
+    const lockPath = join(sandboxes.path, `.lock-${entry.name}`);
+    const created = await createLock(lockPath);
+    if (created !== "ok") continue;
+    try {
+      const record = await readRecord(join(sandboxes.path, entry.name));
+      if (
+        record &&
+        record !== "bad" &&
+        (record.status === "closed" || record.status === "failed")
+      ) {
+        stop.add(entry.name);
+      }
+    } finally {
+      await releaseLock(lockPath);
+    }
+  }
+  const inspection = await inspectLeases(repo);
+  if (!("error" in inspection)) {
+    for (const row of inspection.leases) {
+      if (!folders.has(row.id)) stop.add(row.id);
+    }
+  }
+  return [...stop];
+}
+
+export async function pruneSandboxes(projectRoot: string): Promise<SandboxCommandResult> {
+  const repo = await realpath(projectRoot);
+  const pruned = await pruneLeases(repo, await stopIdsForRepo(repo));
+  if ("error" in pruned) return fail(pruned.error);
+  if (pruned.dropped === 0 && pruned.stopped === 0) return ok("Nothing to prune.\n");
+  return ok(`Pruned ${pruned.dropped} leases. Stopped ${pruned.stopped} holders.\n`);
+}
+
 async function hasLocalEdits(
   repo: string,
   recordReal: string,
@@ -864,6 +870,7 @@ export async function closeSandbox(
     if (edits === true && options?.force !== true) {
       return fail(`Sandbox ${sandboxId} has uncommitted changes. Pass --force to discard them.\n`);
     }
+    await stopRecordedRun(again.path);
     const removed = await removeRecord(repo, again.path, options?.force === true);
     if (removed) return fail(removed);
     const released = await releaseLease(repo, sandboxId);
@@ -871,4 +878,165 @@ export async function closeSandbox(
     if (edits === true) return ok(`Sandbox ${sandboxId} is closed. Local edits were discarded.\n`);
     return ok(`Sandbox ${sandboxId} is closed.\n`);
   });
+}
+
+export interface ReadySandbox {
+  repo: string;
+  recordDir: string;
+  worktree: string;
+  record: SandboxRecord;
+}
+
+const RUN_PID = "run.pid";
+const PID_MAX = 2 ** 31 - 1;
+
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return;
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+async function stopRecordedRun(recordReal: string): Promise<void> {
+  const raw = await readNoFollow(join(recordReal, RUN_PID));
+  const pid = raw ? Number(raw.trim()) : Number.NaN;
+  if (Number.isInteger(pid) && pid > 0) {
+    killGroup(pid, "SIGTERM");
+    killGroup(pid, "SIGKILL");
+  }
+  try {
+    await unlink(join(recordReal, RUN_PID));
+  } catch {
+    // No run pid file.
+  }
+}
+
+/** Ready sandbox for one change, or why it cannot run a command. */
+export async function loadReadySandbox(
+  projectRoot: string,
+  changeId: string,
+): Promise<ReadySandbox | { error: string } | { missing: true }> {
+  const idError = sandboxIdError(changeId);
+  if (idError) return { error: idError };
+  const repo = await realpath(projectRoot);
+  const placed = await anchor(repo, [".sdd", "sandboxes", changeId], false);
+  if (!placed.ok) {
+    if ("missing" in placed) return { missing: true };
+    return { error: placed.error };
+  }
+  const record = await readRecord(placed.path);
+  if (!record || record === "bad" || record.id !== changeId) {
+    return { error: stale(changeId) };
+  }
+  if (record.status === "closed") return { missing: true };
+  if (record.status !== "ready" && record.status !== "running" && record.status !== "failed") {
+    return { error: `Sandbox ${changeId} is ${record.status}.\n` };
+  }
+  const worktree = join(placed.path, WORKTREE_DIR);
+  try {
+    const real = await realpath(worktree);
+    if (real !== worktree || !inside(placed.path, real)) return { error: LEAVE };
+  } catch {
+    return { error: stale(changeId) };
+  }
+  const current = await recoverStaleSandboxRun(placed.path, record);
+  return { repo, recordDir: placed.path, worktree, record: current };
+}
+
+function runPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    return false;
+  }
+}
+
+/** A `running` record whose command pid is gone is stale. Reset it to `ready`. */
+export async function recoverStaleSandboxRun(
+  recordDir: string,
+  record: SandboxRecord,
+): Promise<SandboxRecord> {
+  if (record.status !== "running") return record;
+  const raw = await readNoFollow(join(recordDir, RUN_PID));
+  const pid = raw ? Number(raw.trim()) : Number.NaN;
+  if (runPidAlive(pid)) return record;
+  await clearSandboxRunPid(recordDir);
+  const next = { ...record, status: "ready" as const };
+  if (!(await writeRecord(recordDir, next))) return record;
+  return next;
+}
+
+export async function setSandboxStatus(
+  projectRoot: string,
+  changeId: string,
+  status: SandboxStatus,
+): Promise<string | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if ("error" in loaded) return loaded.error;
+  if ("missing" in loaded) return `Sandbox ${changeId} is not open.\n`;
+  const next = { ...loaded.record, status };
+  if (!(await writeRecord(loaded.recordDir, next))) return LEAVE;
+  return null;
+}
+
+export async function sandboxHeadSha(worktree: string): Promise<string | null> {
+  const found = await git(worktree, ["rev-parse", "HEAD"]);
+  if (found.code !== 0) return null;
+  const sha = found.stdout.trim().toLowerCase();
+  return SHA.test(sha) ? sha : null;
+}
+
+/** HEAD used for verify records: the open sandbox worktree, otherwise the project root. */
+export async function resolveVerifyHeadSha(
+  projectRoot: string,
+  changeId: string,
+): Promise<string | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if (!("error" in loaded) && !("missing" in loaded)) {
+    return sandboxHeadSha(loaded.worktree);
+  }
+  return getHeadSha(projectRoot);
+}
+
+export async function writeSandboxRunPid(recordDir: string, pid: number): Promise<boolean> {
+  const file = join(recordDir, RUN_PID);
+  try {
+    const st = await lstat(file);
+    if (st.isSymbolicLink() || !st.isFile()) return false;
+    await unlink(file);
+  } catch (err) {
+    if (!isEnoent(err)) throw err;
+  }
+  return writeNoFollow(file, `${pid}\n`, true);
+}
+
+export async function clearSandboxRunPid(recordDir: string): Promise<void> {
+  try {
+    await unlink(join(recordDir, RUN_PID));
+  } catch {
+    // Already cleared.
+  }
+}
+
+export async function stopSandboxRun(
+  projectRoot: string,
+  changeId: string,
+): Promise<string | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if ("error" in loaded) return loaded.error;
+  if ("missing" in loaded) return `Sandbox ${changeId} is not open.\n`;
+  await stopRecordedRun(loaded.recordDir);
+  await setSandboxStatus(projectRoot, changeId, "ready");
+  return null;
 }

@@ -6,6 +6,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -20,15 +21,18 @@ import {
   closeSandbox,
   createChange,
   initProject,
+  inspectSandboxes,
   listSandboxes,
   loadChangeMeta,
   loadConfig,
   openSandbox,
   pathExists,
+  pruneSandboxes,
   rejectWrite,
   saveChangeMeta,
 } from "../index.js";
 import { listPortHolders, noFreePortMessage } from "../sandbox/lease.js";
+import { __setSandboxOpenPauseForTests } from "../sandbox/record.js";
 
 const exec = promisify(execFile);
 const temps: string[] = [];
@@ -137,6 +141,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  __setSandboxOpenPauseForTests(null);
   while (temps.length) {
     const dir = temps.pop();
     if (!dir) continue;
@@ -694,8 +699,85 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     ]);
     expect(message.startsWith("No free sandbox port.")).toBe(true);
     expect(message).toContain(`${record.leasePid} (port ${record.port})`);
-    expect(message).toContain("kill <pid>");
+    expect(message).toContain("sdd sandbox prune");
     expect(message.endsWith("\n")).toBe(true);
+  });
+
+  it("inspects lease holder state and prunes a leaked holder", async () => {
+    const root = await gitRepo();
+    const id = await addChange(root, "Inspect prune");
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const record = await readRecord(root, id);
+    seenHolders.add(record.leasePid);
+
+    const inspected = await inspectSandboxes(root);
+    expect(inspected.exitCode).toBe(0);
+    expect(inspected.stdout).toContain(`${id} holder pid ${record.leasePid} port ${record.port}`);
+
+    const kept = await pruneSandboxes(root);
+    expect(kept.stdout).toBe("Nothing to prune.\n");
+    expect(isRunning(record.leasePid)).toBe(true);
+
+    await rm(join(root, ".sdd", "sandboxes", id), { recursive: true, force: true });
+    const pruned = await pruneSandboxes(root);
+    expect(pruned.exitCode, pruned.stdout).toBe(0);
+    expect(pruned.stdout).toMatch(/^Pruned \d+ leases\. Stopped \d+ holders\.\n$/);
+    expect(await waitUntilGone(record.leasePid), "prune stops the leaked holder").toBe(true);
+    const empty = await inspectSandboxes(root);
+    expect(empty.stdout).toBe("No leases.\n");
+  });
+
+  it("does not prune a sandbox whose record is missing", async () => {
+    const root = await gitRepo();
+    const id = await addChange(root, "Missing record");
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const record = await readRecord(root, id);
+    seenHolders.add(record.leasePid);
+    const recordPath = join(recordDir(root, id), "record.json");
+    const aside = `${recordPath}.aside`;
+    await rename(recordPath, aside);
+    const pruned = await pruneSandboxes(root);
+    expect(pruned.exitCode, pruned.stdout).toBe(0);
+    expect(pruned.stdout).toBe("Nothing to prune.\n");
+    await rename(aside, recordPath);
+    expect((await listSandboxes(root)).stdout).toContain(`${id} ready`);
+    const inspected = await inspectSandboxes(root);
+    expect(inspected.stdout).toContain(`${id} holder pid ${record.leasePid} port ${record.port}`);
+    expect(isRunning(record.leasePid)).toBe(true);
+  });
+
+  it("keeps the lease while an open sits between allocate and record write", async () => {
+    const root = await gitRepo();
+    const id = await addChange(root, "Opening prune");
+    let releaseOpen: (() => void) | undefined;
+    const paused = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    let announce: (() => void) | undefined;
+    const reached = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    __setSandboxOpenPauseForTests(async () => {
+      announce?.();
+      await paused;
+    });
+    const opening = openSandbox(root, id);
+    await reached;
+    const during = await inspectSandboxes(root);
+    expect(during.stdout).toContain(`${id} holder`);
+    const pruned = await pruneSandboxes(root);
+    expect(pruned.exitCode, pruned.stdout).toBe(0);
+    expect(pruned.stdout).toBe("Nothing to prune.\n");
+    const kept = await inspectSandboxes(root);
+    expect(kept.stdout).toContain(`${id} holder`);
+    releaseOpen?.();
+    const opened = await opening;
+    expect(opened.exitCode, opened.stdout).toBe(0);
+    const record = await readRecord(root, id);
+    seenHolders.add(record.leasePid);
+    expect(isRunning(record.leasePid)).toBe(true);
+    const after = await inspectSandboxes(root);
+    expect(after.stdout).toContain(`${id} holder pid ${record.leasePid} port ${record.port}`);
   });
 
   it("records the isolation profile and lists it", async () => {
@@ -719,7 +801,7 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const raw = await readFile(join(recordDir(root, id), "record.json"), "utf8");
     expect(raw).not.toContain(secret);
     const record = JSON.parse(raw) as { profile: SandboxProfile };
-    expect(record.profile).toEqual({
+    expect(record.profile).toMatchObject({
       name: "read-only",
       env: ["PATH"],
       caches: ["npm"],
@@ -757,7 +839,7 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const reread = JSON.parse(await readFile(file, "utf8")) as {
       profile: { name: string; env: string[]; caches: string[]; network: string[] };
     };
-    expect(reread.profile).toEqual({
+    expect(reread.profile).toMatchObject({
       name: "devbox",
       env: ["PATH"],
       caches: [],

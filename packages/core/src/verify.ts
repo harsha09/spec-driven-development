@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { join } from "pathe";
 import { buildContext, saveChangeMeta } from "./change.js";
 import { ensureDir, pathExists, readText, writeText } from "./fs.js";
-import { getHeadSha } from "./git-head.js";
+import { readLatestVerifyLog, writeSandboxVerifyLog } from "./sandbox/exec.js";
+import { loadSandboxProfile, profileEnv } from "./sandbox/profile.js";
+import { loadReadySandbox, resolveVerifyHeadSha, sandboxHeadSha } from "./sandbox/record.js";
 import type { Config } from "./schemas.js";
 import { nowIso } from "./slug.js";
 import { getStage } from "./workflow.js";
@@ -28,12 +30,13 @@ export interface VerifyResult {
 function runCommand(
   command: string,
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ exitCode: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, {
       cwd,
       shell: true,
-      env: process.env,
+      env,
     });
     let output = "";
     child.stdout?.on("data", (d: Buffer) => {
@@ -86,6 +89,24 @@ function isToolGeneratedResults(content: string): boolean {
   }
   if (/\bTODO\b/.test(trimmed)) return true;
   return false;
+}
+
+const VERIFY_MARKER =
+  /<!-- sdd:verify stage="([^"]+)" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\d+)" -->/gi;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Keep earlier sandbox run sections, but stop treating their markers as current. */
+function supersedeStageMarkers(content: string, stageId: string): string {
+  const pattern = new RegExp(
+    `<!-- sdd:verify stage="${escapeRegExp(stageId)}" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\\d+)" -->`,
+    "gi",
+  );
+  return content.replace(pattern, (marker) =>
+    marker.replace("sdd:verify ", "sdd:verify-superseded "),
+  );
 }
 
 const STATUS_LABEL: Record<VerifyStatus, string> = {
@@ -172,7 +193,11 @@ export async function runLocalVerify(
     };
   }
 
-  const headSha = opts?.headSha !== undefined ? opts.headSha : await getHeadSha(projectRoot);
+  const sandbox = await loadReadySandbox(projectRoot, changeId);
+  const sandboxReady = !("error" in sandbox) && !("missing" in sandbox);
+  const headSha =
+    opts?.headSha !== undefined ? opts.headSha : await resolveVerifyHeadSha(projectRoot, changeId);
+  const staleHint = sandboxReady ? `Run sdd verify ${changeId}.` : `Run sdd sync ${changeId}.`;
   const anyRecordedSha = Object.entries(ctx.meta.verify_results ?? {}).find(
     ([, recorded]) => recorded.head_sha,
   );
@@ -181,22 +206,31 @@ export async function runLocalVerify(
       `Cannot validate recorded SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${anyRecordedSha[0]}.head_sha because Git HEAD is unavailable.`,
     );
   }
-  for (const [resultStage, recorded] of Object.entries(ctx.meta.verify_results ?? {})) {
-    if (recorded.head_sha && headSha && recorded.head_sha !== headSha) {
-      throw new Error(
-        `Stale SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${resultStage}.head_sha: recorded ${recorded.head_sha}, current HEAD ${headSha}. Run sdd sync ${changeId}.`,
-      );
+  // An open sandbox re-runs at the worktree HEAD and replaces the old record.
+  if (!sandboxReady) {
+    for (const [resultStage, recorded] of Object.entries(ctx.meta.verify_results ?? {})) {
+      if (recorded.head_sha && headSha && recorded.head_sha !== headSha) {
+        throw new Error(
+          `Stale SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${resultStage}.head_sha: recorded ${recorded.head_sha}, current HEAD ${headSha}. ${staleHint}`,
+        );
+      }
     }
   }
 
   const summaryPath = join(ctx.path, "local-test-results.md");
   if (await pathExists(summaryPath)) {
     const existing = await readText(summaryPath);
-    const markerPattern =
-      /<!-- sdd:verify stage="([^"]+)" head_sha="(none|[0-9a-f]{40}|[0-9a-f]{64})" result_count="(\d+)" -->/gi;
-    for (const marker of existing.matchAll(markerPattern)) {
-      const line = existing.slice(0, marker.index).split("\n").length;
+    VERIFY_MARKER.lastIndex = 0;
+    const markers = [...existing.matchAll(VERIFY_MARKER)];
+    const latestByStage = new Map<string, number>();
+    markers.forEach((marker, index) => {
+      latestByStage.set(marker[1]!, index);
+    });
+    for (const [index, marker] of markers.entries()) {
       const reportStage = marker[1]!;
+      // An open sandbox keeps earlier run sections. Only the latest marker is current.
+      if (sandboxReady && latestByStage.get(reportStage) !== index) continue;
+      const line = existing.slice(0, marker.index).split("\n").length;
       const reportSha = marker[2]!.toLowerCase();
       const reportResult = ctx.meta.verify_results?.[reportStage];
       if (!reportResult) {
@@ -209,9 +243,9 @@ export async function runLocalVerify(
           `Cannot validate SHA in ${summaryPath}:${line} because Git HEAD is unavailable.`,
         );
       }
-      if (headSha && reportSha !== "none" && reportSha !== headSha) {
+      if (!sandboxReady && headSha && reportSha !== "none" && reportSha !== headSha) {
         throw new Error(
-          `Stale SHA in ${summaryPath}:${line}: recorded ${reportSha}, current HEAD ${headSha}. Run sdd sync ${changeId}.`,
+          `Stale SHA in ${summaryPath}:${line}: recorded ${reportSha}, current HEAD ${headSha}. ${staleHint}`,
         );
       }
       if (reportResult && Number(marker[3]) !== reportResult.results.length) {
@@ -239,9 +273,24 @@ export async function runLocalVerify(
   const runCommands = opts?.runCommands !== false;
   const commands = stage.verify?.commands ?? [];
 
+  let sandboxEnv: NodeJS.ProcessEnv | undefined;
+  let sandboxCwd = projectRoot;
+  if (sandboxReady) {
+    const profile = await loadSandboxProfile(projectRoot);
+    if ("error" in profile) {
+      throw new Error(profile.error.trim());
+    }
+    sandboxCwd = sandbox.worktree;
+    sandboxEnv = {
+      ...profileEnv(profile, process.env),
+      PORT: sandbox.record.env.PORT,
+      CARGO_TARGET_DIR: sandbox.record.env.CARGO_TARGET_DIR,
+    };
+  }
+
   if (runCommands && commands.length) {
     for (const cmd of commands) {
-      const { exitCode, output } = await runCommand(cmd.run, projectRoot);
+      const { exitCode, output } = await runCommand(cmd.run, sandboxCwd, sandboxEnv ?? process.env);
       results.push({
         name: cmd.name,
         command: cmd.run,
@@ -269,6 +318,25 @@ export async function runLocalVerify(
     status = failed.length ? "fail" : "pass";
     reason = failed.length ? `failed: ${failed.join(", ")}` : undefined;
   }
+  if (sandboxReady && commands.length && runCommands) {
+    await writeSandboxVerifyLog(projectRoot, changeId, results, headSha);
+  }
+  if (sandboxReady && status === "pass") {
+    const log = await readLatestVerifyLog(projectRoot, changeId);
+    const sandboxSha = await sandboxHeadSha(sandbox.worktree);
+    if (
+      !log ||
+      log.kind !== "verify" ||
+      log.stopped ||
+      log.exitCode !== 0 ||
+      !log.headSha ||
+      !sandboxSha ||
+      log.headSha !== sandboxSha
+    ) {
+      status = "fail";
+      reason = "sandbox log missing for the current HEAD";
+    }
+  }
   const ok = status === "pass";
 
   const checklist = stage.gate?.checklist ?? [];
@@ -293,6 +361,7 @@ export async function runLocalVerify(
       // Appending "no commands configured" hides the notes under a second summary.
     } else {
       // Preserve substantial user notes; append a dated latest-run section
+      const prior = sandboxReady ? supersedeStageMarkers(existing, stage.id) : existing;
       const stamp = nowIso();
       const append = [
         ``,
@@ -314,7 +383,7 @@ export async function runLocalVerify(
         }
         append.push("");
       }
-      await writeText(summaryPath, existing.trimEnd() + "\n" + append.join("\n"));
+      await writeText(summaryPath, prior.trimEnd() + "\n" + append.join("\n"));
     }
     // Opt-in evidence: also dump a dated run snapshot under evidence
     if (evidenceDir) {
