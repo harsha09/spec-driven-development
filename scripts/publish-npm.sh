@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish @structured-vibe-coding/core then @structured-vibe-coding/cli from package dirs.
-# Fails hard if pnpm skips or registry does not show the new version.
+# A successful publish continues even if npm view still lags; that lag is a warning.
 set -euo pipefail
 
 TAG="${1:-latest}"
@@ -38,18 +38,43 @@ registry_has() {
   npm view "${name}@${VERSION}" version 2>/dev/null | grep -q "${VERSION}"
 }
 
-# npm can accept a publish and still hide it from npm view for a few minutes.
+# npm can accept a publish and still hide it from npm view for several minutes.
+# Wait up to ~15 minutes with exponential backoff (5s, 10s, 20s, … capped at 60s).
+REGISTRY_WAIT_SECONDS="${REGISTRY_WAIT_SECONDS:-900}"
+
 wait_for_registry() {
   local name="$1"
-  local i
-  for i in $(seq 1 20); do
+  local delay=5
+  local elapsed=0
+  local attempt=1
+  while true; do
     if registry_has "$name"; then
       return 0
     fi
-    echo "Waiting for registry to show ${name}@${VERSION} (attempt ${i})..."
-    sleep 15
+    if [ "$elapsed" -ge "$REGISTRY_WAIT_SECONDS" ]; then
+      return 1
+    fi
+    local remaining=$((REGISTRY_WAIT_SECONDS - elapsed))
+    local sleep_for=$delay
+    if [ "$sleep_for" -gt "$remaining" ]; then
+      sleep_for=$remaining
+    fi
+    echo "Waiting for registry to show ${name}@${VERSION} (attempt ${attempt}, still processing, ${elapsed}s elapsed)..."
+    sleep "$sleep_for"
+    elapsed=$((elapsed + sleep_for))
+    if [ "$delay" -lt 60 ]; then
+      delay=$((delay * 2))
+      if [ "$delay" -gt 60 ]; then
+        delay=60
+      fi
+    fi
+    attempt=$((attempt + 1))
   done
-  return 1
+}
+
+warn_still_processing() {
+  local name="$1"
+  echo "::warning::Published ${name}@${VERSION}, but npm view still does not show it. npm is still processing the package. Continuing with the release commit, tag, and GitHub Release."
 }
 
 publish_pkg() {
@@ -78,8 +103,13 @@ publish_pkg() {
   cat "$log"
 
   if [ "$code" -ne 0 ]; then
-    if grep -qiE "cannot publish over|previously published" "$log" && wait_for_registry "$name"; then
-      echo "Already on npm: ${name}@${VERSION}. Continuing."
+    if grep -qiE "cannot publish over|previously published" "$log"; then
+      if wait_for_registry "$name"; then
+        echo "Already on npm: ${name}@${VERSION}. Continuing."
+        rm -f "$log"
+        return 0
+      fi
+      warn_still_processing "$name"
       rm -f "$log"
       return 0
     fi
@@ -123,9 +153,9 @@ EOM
   fi
 
   if ! wait_for_registry "$name"; then
-    echo "::error::Published ${name} but npm view ${name}@${VERSION} failed. Check npm access for scope @structured-vibe-coding."
-    rm -f "$log" packages/core/.npmrc packages/cli/.npmrc
-    exit 1
+    warn_still_processing "$name"
+    rm -f "$log"
+    return 0
   fi
 
   echo "OK: ${name}@${VERSION} is on npm"

@@ -16,6 +16,9 @@ name: Release (manual)
 # Then: bump (conventional commits since last tag, or forced) → build → typecheck
 # → test → CLI smoke → publish core, then cli → commit chore(release): vX.Y.Z
 # [skip release] on top of `sha` → tag vX.Y.Z → GitHub Release.
+# After a successful publish, npm view may lag; the wait is a warning and the
+# commit, tag and GitHub Release still run. skip_publish finishes those steps
+# when the bumped version is already on npm.
 #
 # Required repository secret: NPM_TOKEN
 
@@ -43,6 +46,10 @@ on:
         description: "Gates + bump + build + test only (no npm publish, no push, no tag, no release)"
         type: boolean
         default: false
+      skip_publish:
+        description: "Skip npm publish when this version is already on npm; still commit, tag, and create the GitHub Release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -56,7 +63,7 @@ jobs:
   release:
     name: Verify sha, version, publish, release
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     env:
       RELEASE_SHA: ${{ inputs.sha }}
 
@@ -146,7 +153,7 @@ jobs:
         run: bash scripts/cli-smoke.sh
 
       - name: Check NPM_TOKEN
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.skip_publish }}
         run: |
           if [ -z "${{ secrets.NPM_TOKEN }}" ]; then
             echo "::error::NPM_TOKEN secret is missing. Add it under Settings → Secrets → Actions."
@@ -154,14 +161,14 @@ jobs:
           fi
 
       - name: Configure npm auth
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.skip_publish }}
         run: |
           echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Ensure version not already on npm
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.skip_publish }}
         run: node scripts/ensure-unpublished-version.mjs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -177,8 +184,21 @@ jobs:
             exit 1
           fi
 
+      - name: Require version already on npm
+        if: ${{ !inputs.dry_run && inputs.skip_publish }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./packages/core/package.json').version")
+          for name in @structured-vibe-coding/core @structured-vibe-coding/cli; do
+            if ! npm view "${name}@${VERSION}" version 2>/dev/null | grep -q "${VERSION}"; then
+              echo "::error::skip_publish is set, but ${name}@${VERSION} is not on npm. Publish first, or wait until npm view shows this version."
+              exit 1
+            fi
+            echo "Already on npm: ${name}@${VERSION}"
+          done
+
       - name: Publish to npm (core, then cli)
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.skip_publish }}
         run: bash scripts/publish-npm.sh "$NPM_DIST_TAG"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -234,6 +254,6 @@ jobs:
             echo ""
             echo "- **QA-passed sha:** \`${RELEASE_SHA}\`"
             echo "- **Version:** v${{ steps.final.outputs.version || steps.version.outputs.version }}"
-            echo "- **Bump:** ${{ inputs.bump }} · **npm tag:** ${{ inputs.npm_tag }} · **dry run:** ${{ inputs.dry_run }}"
+            echo "- **Bump:** ${{ inputs.bump }} · **npm tag:** ${{ inputs.npm_tag }} · **dry run:** ${{ inputs.dry_run }} · **skip publish:** ${{ inputs.skip_publish }}"
             echo "- **npm:** \`@structured-vibe-coding/core\` then \`@structured-vibe-coding/cli\`"
           } >> "$GITHUB_STEP_SUMMARY"

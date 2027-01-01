@@ -18,7 +18,7 @@ describe("released CLI version rewrite", () => {
       "This page matches CLI **0.25.0** (`sdd --version`).",
       "`npm view @structured-vibe-coding/cli version` prints the current npm release.",
       "npm install -g @structured-vibe-coding/cli@0.25.0",
-      "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli",
+      "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli",
       "CLI 0.25.0 without the bold markers stays.",
       "Recorded validation used CLI **0.24.0**.",
     ].join("\n");
@@ -31,7 +31,7 @@ describe("released CLI version rewrite", () => {
         "This page matches CLI **0.26.0** (`sdd --version`).",
         "`npm view @structured-vibe-coding/cli version` prints the current npm release.",
         "npm install -g @structured-vibe-coding/cli@0.26.0",
-        "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli",
+        "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli",
         "CLI 0.25.0 without the bold markers stays.",
         "Recorded validation used CLI **0.24.0**.",
       ].join("\n"),

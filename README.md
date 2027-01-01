@@ -40,21 +40,21 @@ Node 20+ (24 recommended). `engines.node` is `>=20`. `sdd doctor` fails below No
 Install once. This command follows the current npm release and is also the upgrade.
 
 ```bash
-npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 ```
 
-Current npm skips dependency install scripts unless you allow them. Search needs `better-sqlite3`, and embeddings need `onnxruntime-node`. Without those scripts the packages install, but the native build is missing, and later commands fail with an error that does not mention npm. `sdd doctor` loads both modules and prints this install command when either one is missing or not built.
+Current npm skips dependency install scripts unless you allow them. Search needs `better-sqlite3`, and embeddings need `onnxruntime-node`. `@structured-vibe-coding/core` also runs a postinstall (`ensure-onnx-cpu`) that keeps the CPU fallback. Without those scripts the packages install, but the native build is missing, and later commands fail with an error that does not mention npm. `sdd doctor` loads both modules and prints this install command when either one is missing or not built.
 
 On Linux x64, `onnxruntime-node` also runs an installer that downloads an optional GPU archive. That archive can return 404. The CPU build is already in the package, and a failed GPU download does not stop this install. If `sdd doctor` still reports `onnxruntime-node` missing, reinstall the CPU build:
 
 ```bash
-ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 ```
 
 To allow the same scripts for later global installs, then install again:
 
 ```bash
-npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
+npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user
 ```
 
 The release this page was checked against:

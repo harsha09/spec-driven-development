@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
  * `better-sqlite3` is a dependency of core. `onnxruntime-node` is a dependency
  * of `fastembed`, which core loads for embeddings. `fastembed` is optional:
  * a failed GPU download must not abort the CLI install.
+ * `@structured-vibe-coding/core` postinstall (`ensure-onnx-cpu`) also needs
+ * to be allowed, or the CPU fallback can be skipped.
  */
 export const NATIVE_DEPENDENCIES = ["better-sqlite3", "onnxruntime-node"] as const;
 
@@ -15,11 +17,11 @@ export type NativeDependencyName = (typeof NATIVE_DEPENDENCIES)[number];
 
 /** One-shot global install that runs the skipped native install scripts. */
 export const NATIVE_DEPS_INSTALL_COMMAND =
-  "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli";
+  "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli";
 
 /** Persist the same allow list for later global installs. Reinstall after setting it. */
 export const NATIVE_DEPS_CONFIG_COMMAND =
-  "npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user";
+  "npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user";
 
 /**
  * Reinstall that skips the optional GPU archive. The CPU binaries are already
@@ -27,7 +29,7 @@ export const NATIVE_DEPS_CONFIG_COMMAND =
  * onnxruntime-node. The plain install command does this itself.
  */
 export const NATIVE_DEPS_CPU_INSTALL_COMMAND =
-  "ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli";
+  "ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli";
 
 export type NativeLoadFailure = "missing" | "unbuilt";
 

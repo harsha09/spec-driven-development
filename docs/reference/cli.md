@@ -164,16 +164,16 @@ On Windows, and in a pid namespace that cannot read another process command line
 Most process commands refresh a short handoff and may open your AI.
 **Never open AI:** `status`, `list`, `report`, `cost`, `search`, `init`, `workflows`, `context`, `backlog list`, `help`, `doctor`, `gate status`, `gate record`, `merge`.
 
-`sdd doctor` loads `better-sqlite3` and `onnxruntime-node`. Current npm skips their install scripts unless you allow them, so a global install can succeed while the native build is missing. When a module is missing or not built, doctor exits 1 and prints:
+`sdd doctor` loads `better-sqlite3` and `onnxruntime-node`. Current npm skips their install scripts unless you allow them, so a global install can succeed while the native build is missing. `@structured-vibe-coding/core` also runs a postinstall (`ensure-onnx-cpu`) that keeps the CPU fallback, so that package belongs on the same allow list. When a module is missing or not built, doctor exits 1 and prints:
 
 ```bash
-npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 ```
 
 To allow the same scripts for later global installs, then install again:
 
 ```bash
-npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
+npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user
 ```
 
 `.sdd/sdd-pin.yaml` records the build this repo expects:
