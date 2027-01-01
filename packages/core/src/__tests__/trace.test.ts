@@ -76,6 +76,24 @@ describe("parseSpecItems", () => {
     expect(items.find((item) => item.id === "R-1")?.text).toBe("Export rows.");
   });
 
+  it("parses padded lines without a polynomial regex", () => {
+    const pad = " ".repeat(20_000);
+    const stars = "*".repeat(20_000);
+    const markdown = [
+      `#${pad}R-1:${pad}Export rows.`,
+      `-${pad}**R-2**${pad}Keep the export fast.`,
+      "| ID | Requirement |",
+      "|----|-------------|",
+      `| ${stars}R-3${stars} | Retry a failed export. |`,
+      `id:${pad}AC-1`,
+      `case:${pad}The file downloads.`,
+    ].join("\n");
+    const started = Date.now();
+    const items = parseSpecItems(markdown, "feature.md");
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(items.map((item) => item.id)).toEqual(["R-1", "R-2", "R-3", "AC-1"]);
+  });
+
   it("records requirement ids an acceptance row covers", () => {
     const items = parseSpecItems(
       [

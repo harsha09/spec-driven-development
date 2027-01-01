@@ -164,21 +164,37 @@ async function walkFiles(root: string, prefix: string, out: string[]): Promise<v
   }
 }
 
-function tagPattern(tag: string): RegExp {
-  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`${escaped}\\s*([^\\n]*)`, "gi");
+function isTagSpace(ch: string): boolean {
+  return ch === " " || ch === "\t";
+}
+
+/** Ids after each `tag` occurrence. Linear scan so a long run of spaces stays cheap. */
+function idsFromTag(text: string, tag: string): { ids: string[]; tagged: boolean } {
+  const ids = new Set<string>();
+  if (!tag) return { ids: [], tagged: false };
+  const haystack = text.toLowerCase();
+  const needle = tag.toLowerCase();
+  let tagged = false;
+  let from = 0;
+  while (from < haystack.length) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) break;
+    tagged = true;
+    let end = at + needle.length;
+    while (end < text.length && isTagSpace(text[end] ?? "")) end += 1;
+    const lineEnd = text.indexOf("\n", end);
+    const rest = text.slice(end, lineEnd < 0 ? text.length : lineEnd);
+    for (const id of extractSpecItemIds(rest)) ids.add(id);
+    from = at + needle.length;
+  }
+  return { ids: [...ids], tagged };
 }
 
 function idsFromTestText(text: string, tag: string): { ids: string[]; tagged: boolean } {
-  const ids = new Set<string>();
-  let tagged = false;
-  const pattern = tagPattern(tag);
-  for (const match of text.matchAll(pattern)) {
-    tagged = true;
-    for (const id of extractSpecItemIds(match[1] ?? "")) ids.add(id);
-  }
+  const tagged = idsFromTag(text, tag);
+  const ids = new Set(tagged.ids);
   for (const id of extractSpecItemIds(text)) ids.add(id);
-  return { ids: [...ids], tagged };
+  return { ids: [...ids], tagged: tagged.tagged };
 }
 
 async function loadMappingTable(changeDir: string): Promise<Map<string, string[]>> {
