@@ -50,7 +50,8 @@ let psAvailable: boolean | null = null;
 async function psExists(): Promise<boolean> {
   if (psAvailable !== null) return psAvailable;
   try {
-    await exec("ps", ["-V"]);
+    // `ps -V` is procps-only. Ask for this pid so BSD ps on macOS still counts.
+    await exec("ps", ["-ww", "-o", "pid=", "-p", String(process.pid)]);
     psAvailable = true;
   } catch {
     psAvailable = false;
