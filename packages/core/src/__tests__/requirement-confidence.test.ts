@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildContext,
   canLeaveStage,
+  canonicalRequirementId,
   countRequirementsByConfidence,
   createChange,
   defaultTemplatesDir,
@@ -196,6 +197,29 @@ describe("parseRequirementsMarkdown", () => {
       ["R3", "Export reports."],
       ["R1", "Import reports."],
       ["R2", "Delete reports."],
+    ]);
+  });
+
+  it("keeps explicit R-1 ids and treats R1 as the same reserved id", () => {
+    expect(canonicalRequirementId("R-1")).toBe("r1");
+    expect(canonicalRequirementId("R1")).toBe("r1");
+    expect(canonicalRequirementId("AC-1")).toBe("ac1");
+    expect(canonicalRequirementId("AC1")).toBe("ac1");
+    expect(canonicalRequirementId("R-001")).toBe("r001");
+
+    const items = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- Export reports.
+- R-1: Import reports.
+  confidence: low
+- R-2: Delete reports.
+`);
+    expect(items.map((item) => [item.id, item.text, item.confidence])).toEqual([
+      ["R3", "Export reports.", null],
+      ["R-1", "Import reports.", "low"],
+      ["R-2", "Delete reports.", null],
     ]);
   });
 
@@ -438,6 +462,62 @@ describe("requirement confidence check and status", () => {
     expect(listed.exitCode).toBe(1);
     expect(listed.stdout).toContain("Duplicate requirement id R2.");
     expect(listed.stdout).not.toContain("R2-2");
+  });
+
+  it("links design.md R1 to an explicit R-1 requirement", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- R-1: Import reports.
+  confidence: low
+  question: Q1
+  decision: D1
+
+## Open questions
+
+- id: Q1
+  question: Does import include archived rows?
+  owner: planner
+  answer:
+  status: deferred
+  reason: Decide after the first import ships.
+`,
+      "utf8",
+    );
+    await writeFile(
+      join(ctx.path, "design.md"),
+      "# Design\n\n## Approach\n\nImplement R1 only.\n",
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("R-1 [low]");
+    expect(listed.stdout).toContain("Import reports.");
+    expect(listed.stdout).toContain("design.md: R-1 (low)");
+  });
+
+  it("fails check when R1 and R-1 name the same requirement", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R1
+  text: Keep the current sort order.
+- id: R-1
+  text: Retry a failed download once.
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.stdout).toMatch(/Duplicate requirement id R-?1\./);
+    expect(listed.stdout).not.toContain("R1-2");
+    expect(listed.stdout).not.toContain("R-1-2");
   });
 
   it("fails check when a confidence field value contains a pipe", async () => {

@@ -171,6 +171,7 @@ export type {
 } from "./open-questions.js";
 export {
   CONFIDENCE_LEVELS,
+  canonicalRequirementId,
   countRequirementsByConfidence,
   duplicateRequirementIds,
   formatConfidenceCounts,

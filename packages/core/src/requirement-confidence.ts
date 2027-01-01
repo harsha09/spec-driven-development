@@ -14,6 +14,8 @@ export type ConfidenceLevel = (typeof CONFIDENCE_LEVELS)[number];
 export interface SpecRequirement {
   id: string;
   text: string;
+  /** Spec file this row came from. Empty when the markdown was parsed alone. */
+  file: string;
   /** Unset when the spec omits `confidence`. */
   confidence: ConfidenceLevel | null;
   invalidConfidence: string;
@@ -149,6 +151,7 @@ function blankRequirement(): SpecRequirement {
   return {
     id: "",
     text: "",
+    file: "",
     confidence: null,
     invalidConfidence: "",
     reason: "",
@@ -156,6 +159,37 @@ function blankRequirement(): SpecRequirement {
     decision: "",
     followUp: "",
   };
+}
+
+/**
+ * `R1`, `R-1`, and `r-1` share one key. Leading zeros stay, so `R-001` is not `R1`.
+ * `AC1` and `AC-1` follow the same rule when those ids appear.
+ */
+export function canonicalRequirementId(id: string): string {
+  const trimmed = id.trim();
+  if (!trimmed) return "";
+  const upper = trimmed.toUpperCase();
+  let prefix = "";
+  let i = 0;
+  if (upper.startsWith("AC")) {
+    prefix = "ac";
+    i = 2;
+  } else if (upper.startsWith("R")) {
+    prefix = "r";
+    i = 1;
+  } else {
+    return trimmed.toLowerCase();
+  }
+  if (upper[i] === "-") i += 1;
+  if (i >= upper.length) return trimmed.toLowerCase();
+  for (let j = i; j < upper.length; j++) {
+    if (!isAsciiDigit(upper[j] ?? "")) return trimmed.toLowerCase();
+  }
+  return `${prefix}${upper.slice(i).toLowerCase()}`;
+}
+
+function requirementIdKey(id: string): string {
+  return canonicalRequirementId(id);
 }
 
 function applyConfidence(item: SpecRequirement, raw: string): void {
@@ -252,13 +286,13 @@ function assignGeneratedIds(items: SpecRequirement[]): SpecRequirement[] {
   const used = new Set<string>();
   for (const item of items) {
     const id = item.id.trim();
-    if (id) used.add(id.toLowerCase());
+    if (id) used.add(requirementIdKey(id));
   }
   return items.map((item) => {
     const explicit = item.id.trim();
     if (explicit) return { ...item, id: explicit };
     const id = nextGeneratedId(used);
-    used.add(id.toLowerCase());
+    used.add(requirementIdKey(id));
     return { ...item, id };
   });
 }
@@ -269,9 +303,9 @@ export function duplicateRequirementIds(items: SpecRequirement[]): string[] {
   for (const item of items) {
     const id = item.id.trim();
     if (!id) continue;
-    const key = id.toLowerCase();
+    const key = requirementIdKey(id);
     if (seen.has(key)) {
-      if (!duplicates.some((entry) => entry.toLowerCase() === key)) duplicates.push(id);
+      if (!duplicates.some((entry) => requirementIdKey(entry) === key)) duplicates.push(id);
     } else {
       seen.add(key);
     }
@@ -279,17 +313,24 @@ export function duplicateRequirementIds(items: SpecRequirement[]): string[] {
   return duplicates;
 }
 
-function looksLikeRequirementId(token: string): boolean {
-  if (token.length < 2) return false;
-  const upper = token.toUpperCase();
-  if (upper[0] !== "R") return false;
-  let i = 1;
-  if (upper[i] === "-") i += 1;
-  if (i >= upper.length) return false;
-  for (; i < upper.length; i++) {
-    if (!isAsciiDigit(upper[i] ?? "")) return false;
+function isCanonicalRequirementKey(key: string): boolean {
+  if (key.length < 2 || key[0] !== "r") return false;
+  for (let i = 1; i < key.length; i++) {
+    if (!isAsciiDigit(key[i] ?? "")) return false;
   }
   return true;
+}
+
+function isCanonicalAcceptanceKey(key: string): boolean {
+  if (!key.startsWith("ac") || key.length < 3) return false;
+  for (let i = 2; i < key.length; i++) {
+    if (!isAsciiDigit(key[i] ?? "")) return false;
+  }
+  return true;
+}
+
+function looksLikeRequirementId(token: string): boolean {
+  return isCanonicalRequirementKey(canonicalRequirementId(token));
 }
 
 function splitIdAndText(rest: string): { id: string; text: string } {
@@ -438,45 +479,45 @@ function overlayExplicitIds(
 ): SpecRequirement[] {
   const overlayCounts = new Map<string, number>();
   for (const item of overlay) {
-    const key = item.id.trim().toLowerCase();
+    const key = requirementIdKey(item.id);
     if (!key) continue;
     overlayCounts.set(key, (overlayCounts.get(key) ?? 0) + 1);
   }
   const primaryCounts = new Map<string, number>();
   for (const item of primary) {
-    const key = item.id.trim().toLowerCase();
+    const key = requirementIdKey(item.id);
     if (!key) continue;
     primaryCounts.set(key, (primaryCounts.get(key) ?? 0) + 1);
   }
   const replaced = new Set<string>();
   const out = primary.map((item) => {
-    const key = item.id.trim().toLowerCase();
+    const key = requirementIdKey(item.id);
     if (!key || primaryCounts.get(key) !== 1 || overlayCounts.get(key) !== 1) return item;
-    const match = overlay.find((row) => row.id.trim().toLowerCase() === key);
+    const match = overlay.find((row) => requirementIdKey(row.id) === key);
     if (!match) return item;
     replaced.add(key);
     return match;
   });
   for (const item of overlay) {
-    const key = item.id.trim().toLowerCase();
+    const key = requirementIdKey(item.id);
     if (key && replaced.has(key)) continue;
     out.push(item);
   }
   return out;
 }
 
-function parseRequirementsRaw(markdown: string): SpecRequirement[] {
+function parseRequirementsRaw(markdown: string, file = ""): SpecRequirement[] {
   const fromTables = parseRequirementTables(markdown);
   const fromLists: SpecRequirement[] = [];
   for (const body of sectionBodies(markdown)) {
     fromLists.push(...parseRequirementList(body));
   }
-  return overlayExplicitIds(fromTables, fromLists);
+  return overlayExplicitIds(fromTables, fromLists).map((item) => ({ ...item, file }));
 }
 
 /** Parse requirement rows and optional confidence fields. Missing confidence stays unset. */
-export function parseRequirementsMarkdown(markdown: string): SpecRequirement[] {
-  return assignGeneratedIds(parseRequirementsRaw(markdown));
+export function parseRequirementsMarkdown(markdown: string, file = ""): SpecRequirement[] {
+  return assignGeneratedIds(parseRequirementsRaw(markdown, file));
 }
 
 export function countRequirementsByConfidence(items: SpecRequirement[]): ConfidenceCounts {
@@ -507,16 +548,50 @@ export async function loadSpecRequirements(changeDir: string): Promise<SpecRequi
   for (const name of SPEC_FILES) {
     const path = join(changeDir, name);
     if (!(await pathExists(path))) continue;
-    raw.push(...parseRequirementsRaw(await readText(path)));
+    raw.push(...parseRequirementsRaw(await readText(path), name));
   }
   if (!raw.length) {
     const spec = await findSpecPath(changeDir);
-    if (spec) raw.push(...parseRequirementsRaw(await readText(spec)));
+    if (spec) {
+      const name = spec.split(/[/\\]/).pop() ?? spec;
+      raw.push(...parseRequirementsRaw(await readText(spec), name));
+    }
   }
   return assignGeneratedIds(raw);
 }
 
+function isIdBodyChar(ch: string): boolean {
+  return (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9");
+}
+
+function readMentionedId(text: string, start: number): { id: string; end: number } | null {
+  if (start > 0 && isIdBodyChar(text[start - 1] ?? "")) return null;
+  const upper = text.toUpperCase();
+  let prefix = 0;
+  if (upper.startsWith("AC", start)) prefix = 2;
+  else if (upper.startsWith("R", start)) prefix = 1;
+  else return null;
+  let i = start + prefix;
+  if (text[i] === "-") i += 1;
+  const digitsStart = i;
+  while (i < text.length && isAsciiDigit(text[i] ?? "")) i += 1;
+  if (i === digitsStart) return null;
+  if (i < text.length && isIdBodyChar(text[i] ?? "")) return null;
+  return { id: text.slice(start, i), end: i };
+}
+
 function idMentioned(haystack: string, id: string): boolean {
+  const key = requirementIdKey(id);
+  if (!key) return false;
+  if (isCanonicalRequirementKey(key) || isCanonicalAcceptanceKey(key)) {
+    for (let i = 0; i < haystack.length; i++) {
+      const hit = readMentionedId(haystack, i);
+      if (!hit) continue;
+      if (requirementIdKey(hit.id) === key) return true;
+      i = hit.end - 1;
+    }
+    return false;
+  }
   const lower = haystack.toLowerCase();
   const needle = id.toLowerCase();
   let from = 0;
@@ -525,8 +600,8 @@ function idMentioned(haystack: string, id: string): boolean {
     if (at < 0) return false;
     const before = at === 0 ? "" : (lower[at - 1] ?? "");
     const after = lower[at + needle.length] ?? "";
-    const beforeOk = !before || !/[a-z0-9]/i.test(before);
-    const afterOk = !after || !/[a-z0-9]/i.test(after);
+    const beforeOk = !before || !isIdBodyChar(before);
+    const afterOk = !after || !isIdBodyChar(after);
     if (beforeOk && afterOk) return true;
     from = at + 1;
   }
