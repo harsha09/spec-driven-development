@@ -1,6 +1,6 @@
 ---
 title: sdd CI and manual npm release
-description: GitHub Actions for this repo only. Tests run on pull requests. The docs site rebuilds when docs changes hit main. npm publish stays manual. The test suite runs on Node 20 and Node 24. Node 24 is recommended. Not long-term support for Node 20.
+description: GitHub Actions for this repo only. Tests run on pull requests. The docs site rebuilds when docs changes hit main. npm publish stays manual. The test suite runs on Node 20 and Node 24. A macOS job runs the sandbox and lease tests on Node 24. Node 24 is recommended. Not long-term support for Node 20.
 ---
 
 # CI/CD
@@ -10,7 +10,7 @@ GitHub Actions pipelines for continuous integration and **manual-only npm releas
 ## Runtime
 
 - Root, core, and CLI `engines.node` are `>=20`. Node 20+ (24 recommended). `sdd doctor` warns on Node.js 20–23 and fails only below 20. Node 20–23 works but isn't recommended; Node 24 is recommended. The test suite runs on Node 20 and Node 24. This is not long-term support for Node 20. `onnxruntime-node` is not built during install: its Linux script downloads an optional GPU archive. The CPU build is already in the package.
-- **CI tests** run on Node.js 20 and Node.js 24. The docs site and the manual release workflow stay on Node.js 24.
+- **CI tests** run on Node.js 20 and Node.js 24 on Ubuntu. A macOS job on Node.js 24 builds and runs the sandbox and lease tests, which read process command lines with `ps`. The docs site and the manual release workflow stay on Node.js 24.
 - Actions: `actions/setup-node@v5`, `actions/checkout@v5`, `upload-artifact@v5`, `softprops/action-gh-release@v3` (release and docs use the Node 24 runtime)
 - **pnpm**: `pnpm/action-setup@v4` **before** `setup-node`, with `package-manager-cache: false`  
   (`setup-node@v5` otherwise looks for `pnpm` too early and fails with “Unable to locate executable file: pnpm”)
@@ -23,7 +23,7 @@ After `pnpm install`, a **pre-commit** hook runs `pnpm typecheck`, `pnpm lint`, 
 
 | Workflow | File (repo root) | When | What |
 |----------|------------------|------|------|
-| **CI** | `.github/workflows/ci.yml` | PR / push to `main` | Build, test, typecheck, CLI smoke, npm pack dry-run. No secrets, never publishes |
+| **CI** | `.github/workflows/ci.yml` | PR / push to `main` | Ubuntu: build, test, typecheck, CLI smoke, npm pack dry-run. macOS: sandbox and lease tests on Node 24. No secrets, never publishes |
 | **Docs site** | `.github/workflows/docs.yml` | Push to `main` affecting `docs/**` | VitePress → GitHub Pages (`gh-pages`). Never touches npm |
 | **Release (manual)** | `.github/workflows/release.yml` | **Manual only** (`workflow_dispatch`) | Verify QA-passed `sha` → bump → test → **npm publish** → release commit + tag → GitHub Release |
 
@@ -159,7 +159,7 @@ Local: `pnpm docs:dev` · `pnpm docs:build`
 
 ## CI (every PR)
 
-No secrets. Quality gate only (build, typecheck, test, CLI smoke, npm pack dry-run). Does **not** publish npm.
+No secrets. Quality gate only. Ubuntu runs build, typecheck, the full test suite, CLI smoke, and npm pack dry-run on Node 20 and Node 24. macOS runs Node 24, reuses the pnpm cache, builds, and runs the sandbox and lease tests so the `ps` holder listing is covered. Does **not** publish npm.
 
 ---
 

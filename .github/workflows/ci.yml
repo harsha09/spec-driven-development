@@ -72,6 +72,54 @@ jobs:
       - name: Skill pack design examples
         run: node skills/sdd-design-writer/scripts/validate-examples.mjs
 
+  macos-sandbox:
+    name: Sandbox tests (macOS, Node 24)
+    runs-on: macos-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # pnpm must be on PATH before setup-node cache / install
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: pnpm
+          # v5 defaults to package-manager-cache:true which looks for pnpm too early
+          package-manager-cache: false
+
+      - name: Verify pnpm
+        run: |
+          command -v pnpm
+          pnpm --version
+          node --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test (sandbox and lease)
+        run: |
+          # These files bind the same host port range, so they cannot share the machine.
+          pnpm --filter @structured-vibe-coding/core exec vitest run --no-file-parallelism \
+            src/__tests__/sandbox-lease.test.ts \
+            src/__tests__/sandbox-record.test.ts \
+            src/__tests__/sandbox-exec.test.ts \
+            src/__tests__/sandbox-profile.test.ts \
+            src/__tests__/sandbox-stock-workflows.test.ts \
+            src/__tests__/role-sandbox.test.ts
+          pnpm --filter @structured-vibe-coding/cli exec vitest run \
+            src/__tests__/sandbox.integration.test.ts
+
   npm-pack:
     name: npm pack (dry)
     runs-on: ubuntu-latest
