@@ -101,7 +101,7 @@ describe("role run_in_sandbox", () => {
     const action = {
       name: "run_in_sandbox",
       words: "Run the unit check",
-      inputs: { argv: ["node", "-e", "process.stdout.write('ok')"], change },
+      inputs: { argv: ["true"], change },
     };
     const opened = await runRole(root, {
       name: "builder",

@@ -944,7 +944,36 @@ export async function loadReadySandbox(
   } catch {
     return { error: stale(changeId) };
   }
-  return { repo, recordDir: placed.path, worktree, record };
+  const current = await recoverStaleSandboxRun(placed.path, record);
+  return { repo, recordDir: placed.path, worktree, record: current };
+}
+
+function runPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > PID_MAX) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    return false;
+  }
+}
+
+/** A `running` record whose command pid is gone is stale. Reset it to `ready`. */
+export async function recoverStaleSandboxRun(
+  recordDir: string,
+  record: SandboxRecord,
+): Promise<SandboxRecord> {
+  if (record.status !== "running") return record;
+  const raw = await readNoFollow(join(recordDir, RUN_PID));
+  const pid = raw ? Number(raw.trim()) : Number.NaN;
+  if (runPidAlive(pid)) return record;
+  await clearSandboxRunPid(recordDir);
+  const next = { ...record, status: "ready" as const };
+  if (!(await writeRecord(recordDir, next))) return record;
+  return next;
 }
 
 export async function setSandboxStatus(

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import {
   pathExists,
   runInSandbox,
   runLocalVerify,
+  sandboxLogMatchesHead,
   stopSandboxCommand,
 } from "../index.js";
 
@@ -219,5 +220,70 @@ describe("sandbox command log", () => {
     const parsed = parseSandboxProfile({ drive: "waiver", checks: ["unit"] });
     expect("error" in parsed).toBe(true);
     if ("error" in parsed) expect(parsed.error).toContain("screens");
+  });
+
+  it.each([{ argv: ["true"] }, { argv: ["echo", "hi"] }])(
+    "finishes a fast command $argv, stores the log, and returns to ready",
+    async ({ argv }) => {
+      const root = await project();
+      const id = await addChange(root, "Fast sandbox command");
+      expect((await openSandbox(root, id)).exitCode).toBe(0);
+      const ran = await runInSandbox(root, id, argv);
+      expect(ran.exitCode, ran.stdout).toBe(0);
+      const log = JSON.parse(
+        await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+      ) as { kind: string; exitCode: number; headSha: string };
+      expect(log.kind).toBe("run");
+      expect(log.exitCode).toBe(0);
+      expect(log.headSha).toMatch(/^[0-9a-f]{40}$/);
+      const record = JSON.parse(
+        await readFile(join(root, ".sdd", "sandboxes", id, "record.json"), "utf8"),
+      ) as { status: string };
+      expect(record.status).toBe("ready");
+      expect((await closeSandbox(root, id)).exitCode).toBe(0);
+    },
+  );
+
+  it("resets a running record whose command pid is dead", async () => {
+    const root = await project();
+    const id = await addChange(root, "Stale running sandbox");
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const dead = spawnSync("node", ["-e", "process.exit(0)"]);
+    expect(dead.status).toBe(0);
+    expect(dead.pid).toBeGreaterThan(0);
+    const recordPath = join(root, ".sdd", "sandboxes", id, "record.json");
+    const record = JSON.parse(await readFile(recordPath, "utf8")) as { status: string };
+    record.status = "running";
+    await writeFile(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+    await writeFile(join(root, ".sdd", "sandboxes", id, "run.pid"), `${dead.pid}\n`);
+    const ran = await runInSandbox(root, id, ["true"]);
+    expect(ran.exitCode, ran.stdout).toBe(0);
+    const after = JSON.parse(await readFile(recordPath, "utf8")) as { status: string };
+    expect(after.status).toBe("ready");
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
+  });
+
+  it("does not treat a sandbox run log as the verify log for the current HEAD", async () => {
+    const root = await project();
+    const id = await addChange(root, "Verify log kind");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    expect((await runInSandbox(root, id, ["true"])).exitCode).toBe(0);
+    expect(await sandboxLogMatchesHead(root, id)).toBe(false);
+    const ctx = await buildContext(root, config, id);
+    const before = await canLeaveStage(ctx, config, root);
+    expect(before.ok).toBe(false);
+    expect(before.errors.join("\n")).toContain("sandbox log");
+    const verified = await runLocalVerify(root, config, id);
+    expect(verified.ok, verified.reason).toBe(true);
+    const log = JSON.parse(
+      await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+    ) as { kind: string; exitCode: number; headSha: string };
+    expect(log.kind).toBe("verify");
+    expect(log.exitCode).toBe(0);
+    expect(log.headSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
   });
 });

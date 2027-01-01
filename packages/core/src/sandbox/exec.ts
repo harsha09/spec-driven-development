@@ -14,6 +14,7 @@ import {
   clearSandboxRunPid,
   loadReadySandbox,
   openSandbox,
+  recoverStaleSandboxRun,
   sandboxHeadSha,
   setSandboxStatus,
   stopSandboxRun,
@@ -27,6 +28,7 @@ const MAX_ARG = 500;
 const OUT_CAP = 50_000;
 
 export interface SandboxLog {
+  kind: "run" | "verify";
   argv: string[];
   command: string;
   stdout: string;
@@ -135,7 +137,9 @@ export async function sandboxLogMatchesHead(
   const loaded = await loadReadySandbox(projectRoot, changeId);
   if ("error" in loaded || "missing" in loaded) return false;
   const log = await readLatestSandboxLog(projectRoot, changeId);
-  if (!log || log.stopped || log.exitCode !== 0 || !log.headSha) return false;
+  if (!log || log.kind !== "verify" || log.stopped || log.exitCode !== 0 || !log.headSha) {
+    return false;
+  }
   const head = await sandboxHeadSha(loaded.worktree);
   return Boolean(head && log.headSha === head);
 }
@@ -169,8 +173,12 @@ async function runArgv(
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr = (stderr + chunk.toString()).slice(0, OUT_CAP);
   });
-  if (child.pid) await writeSandboxRunPid(recordDir, child.pid);
-  return await new Promise((resolve) => {
+  const finished = new Promise<{
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+    stopped: boolean;
+  }>((resolve) => {
     child.on("error", (err) => {
       resolve({ exitCode: 1, stdout, stderr: String(err), stopped: false });
     });
@@ -178,6 +186,8 @@ async function runArgv(
       resolve({ exitCode: code, stdout, stderr, stopped: Boolean(signal) });
     });
   });
+  if (child.pid) await writeSandboxRunPid(recordDir, child.pid);
+  return await finished;
 }
 
 export async function runInSandbox(
@@ -192,6 +202,7 @@ export async function runInSandbox(
   const loaded = await loadReadySandbox(projectRoot, changeId);
   if ("error" in loaded) return fail(loaded.error);
   if ("missing" in loaded) return fail(`Sandbox ${changeId} is not open.\n`);
+  loaded.record = await recoverStaleSandboxRun(loaded.recordDir, loaded.record);
   if (loaded.record.status === "running") {
     return fail(`Sandbox ${changeId} is running. Stop it before a second command.\n`);
   }
@@ -209,6 +220,7 @@ export async function runInSandbox(
   const endedAt = new Date().toISOString();
   const headSha = await sandboxHeadSha(loaded.worktree);
   const log: SandboxLog = {
+    kind: "run",
     argv: parsed,
     command: commandLine(parsed),
     stdout: ran.stdout,
@@ -276,6 +288,7 @@ export async function writeSandboxVerifyLog(
   if ("error" in loaded || "missing" in loaded) return;
   const failed = results.find((row) => row.exitCode !== 0);
   const log: SandboxLog = {
+    kind: "verify",
     argv: results.map((row) => row.command),
     command: results.map((row) => row.command).join(" && "),
     stdout: results.map((row) => row.output).join("\n"),

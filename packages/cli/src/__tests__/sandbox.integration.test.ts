@@ -154,6 +154,12 @@ describe("sdd sandbox", () => {
     expect(ran.status, ran.stderr + ran.stdout).toBe(0);
     expect(ran.stdout).toContain("cli-ok");
     expect(ran.stdout).toContain("logs/latest.json");
+    const fast = runSdd(root, ["sandbox", "run", "--change", id, "--argv", '["true"]']);
+    expect(fast.status, fast.stderr + fast.stdout).toBe(0);
+    expect(fast.stdout).toContain("exit 0");
+    const echoed = runSdd(root, ["sandbox", "run", "--change", id, "--argv", '["echo","hi"]']);
+    expect(echoed.status, echoed.stderr + echoed.stdout).toBe(0);
+    expect(echoed.stdout).toContain("hi");
     const closed = runSdd(root, ["sandbox", "close", id]);
     expect(closed.status, closed.stderr + closed.stdout).toBe(0);
   });

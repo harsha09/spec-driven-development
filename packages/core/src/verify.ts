@@ -303,6 +303,7 @@ export async function runLocalVerify(
     const sandboxSha = await sandboxHeadSha(sandbox.worktree);
     if (
       !log ||
+      log.kind !== "verify" ||
       log.stopped ||
       log.exitCode !== 0 ||
       !log.headSha ||
