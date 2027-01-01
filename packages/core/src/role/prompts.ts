@@ -54,7 +54,8 @@ const DRAFT = (rules: string[] = [], question = false): string =>
     examples: draftExamples(question),
   });
 
-const WRITE_ONLY = "Write only through the write_file action. No other action name is allowed.";
+const WRITE_ONLY =
+  "Write through the write_file action, or run a command with run_in_sandbox. No other action name is allowed.";
 
 /** The ids a critic may cite: the section's check ids, then `<section id>:<decision>`. */
 export function citeIds(section: AcceptedSection): [string, ...string[]] {
@@ -154,7 +155,7 @@ export function authorPrompt(input: {
     "1. Read the task and the Inputs.",
     "2. Do only what the task asks.",
     "3. Put your answer in text, in a few short sentences.",
-    "4. If a file must be written, add one write_file action. A person approves it.",
+    "4. If a file must be written, add one write_file action. If a check must run, add one run_in_sandbox action with argv. A person approves it.",
     "Done when: the task is answered, or you named the one fact you need.",
   ];
   const inputs: PromptInputBlock[] = [

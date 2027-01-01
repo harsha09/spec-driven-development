@@ -96,7 +96,7 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd status --list` | All open changes | Several PRs |
 | `sdd list` | Ids, titles, and status for open and archived changes | Find an id |
 | `sdd list --status completed` | Only changes in that status (`in_progress`, `completed`, `blocked`, `abandoned`) | Filter |
-| `sdd sync <change>` | Update recorded verification SHAs to local `git rev-parse HEAD` | After a new commit |
+| `sdd sync <change>` | Update recorded verification SHAs to the open sandbox HEAD, or to the project `git rev-parse HEAD` when no sandbox is open | After a new commit |
 | `sdd check` | Decision references, optional forbidden personal-data scan on git-tracked files (path and line only—never the matched literal), persona validation, and backport twin state for the active change (`-c` / `--change`) | Before push or merge |
 | `sdd metrics` | Find agent session logs for this project in each host's default location (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Grok `~/.grok/sessions/`), import only new usage, then print the change report. Matches logs to this repo by working directory and to a change by a recorded session or launch window, then by phase time. Running it twice gives the same totals. `--change <id>` limits it to one change; `--all` covers every change. When nothing is found it lists every place searched. Only usage fields (model, token counts, timestamps, session id) are read; prompt and response text is never read into storage. | Review token use |
 | `sdd metrics import <session-log>` | Import measured Claude Code or Codex JSONL, a Grok `usage.json`, or a Grok session directory into the active change; use `--change <id>` for another change | Review token use |
@@ -141,6 +141,8 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd help` | Short overview | First run |
 | `sdd doctor` | Health check, including native modules (`better-sqlite3`, `onnxruntime-node`) and `.sdd/sdd-pin.yaml` when that file exists | Stuck / setup |
 | `sdd doctor --strict` | Same check, but a pin that differs from this install exits non-zero | CI |
+| `sdd sandbox run --change <id> --argv '<json>'` | Run one argv in that change sandbox and store the log. A later run does not replace the verify log for the current HEAD | Local verify |
+| `sdd sandbox stop --change <id>` | Stop the command running in that sandbox. The log stays. The check is not a pass | A long check |
 | `sdd sandbox inspect` | Print each lease with state `holder`, `dead`, `other`, or `unknown`, plus orphan holders that belong to this repository | After a crash or a busy port |
 | `sdd sandbox prune` | Drop dead lease rows and stop leaked holders that belong to this repository. Open sandboxes stay leased | Cleanup |
 
@@ -222,7 +224,7 @@ Embeddings are off by default. Set `embeddings: true` in `.sdd/search.yaml` to d
 
 Related change specs and memory pages can be packed as a short extractive summary. The active change and code stay full. The keyword index is unchanged. Repeated searches are cached in `.sdd/index.db`, and search text does not gain a cache banner.
 
-`sdd sync <change>` only updates local change metadata and SDD-marked verification output. It does not create a commit or update a hosted PR body; verify checks recorded SHA/count references before reporting PASS. Run the relevant checks on the new commit before treating a sync as fresh test evidence.
+`sdd sync <change>` only updates local change metadata and SDD-marked verification output. It does not create a commit or update a hosted PR body; verify checks recorded SHA/count references before reporting PASS. When a sandbox is open, those SHAs are the sandbox worktree HEAD. After a sandbox commit, run `sdd verify` so the commands run again on the new HEAD. A filled results page keeps earlier run sections; verify marks those older markers superseded and checks the latest marker for the stage. Run the relevant checks on the new commit before treating a sync as fresh test evidence.
 
 ## Stage gates
 

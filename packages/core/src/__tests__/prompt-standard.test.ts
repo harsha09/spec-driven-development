@@ -244,14 +244,16 @@ describe("reply schemas", () => {
     expect(text.indexOf("Valid:")).toBeLessThan(text.indexOf("Invalid:"));
   });
 
-  it("a draft prompt offers only write_file, but the parser still takes any action name", () => {
+  it("a draft prompt offers write_file and run_in_sandbox, but the parser still takes any action name", () => {
     const merge = draftExamples(false).invalid.value;
     expect(draftContractSchema(false).safeParse(merge).success).toBe(false);
     expect(DraftReplySchema.safeParse(merge).success).toBe(true);
     expect(parseReply(JSON.stringify(merge))?.action?.name).toBe("merge");
-    expect(
-      renderReplyContract(draftContractSchema(false), { examples: draftExamples(false) }),
-    ).toContain('"name": "write_file"');
+    const shown = renderReplyContract(draftContractSchema(false), {
+      examples: draftExamples(false),
+    });
+    expect(shown).toContain('"name": "write_file"');
+    expect(shown).toContain("run_in_sandbox");
   });
 
   it("agrees with parseReply on what a model reply is", () => {

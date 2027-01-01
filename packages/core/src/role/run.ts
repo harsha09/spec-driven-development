@@ -24,6 +24,13 @@ import {
   critiqueReplySchema,
 } from "../reply-schemas.js";
 import { cleanReply } from "../reply-text.js";
+import {
+  listedSandboxCommand,
+  parseArgv,
+  resolveSandboxChange,
+  runInSandbox,
+  stopSandboxCommand,
+} from "../sandbox/exec.js";
 import { SearchConfigError, budgetForStage, loadSearchConfig } from "../search/config.js";
 import { loadBrain } from "../team/brain.js";
 import { runLoop } from "../team/loop.js";
@@ -53,6 +60,7 @@ const FORBIDDEN = new Set([
   "create_change",
 ]);
 const UNAVAILABLE = new Set(["commit", "push", "tag", "pull_request", "merge", "deploy"]);
+const APPLIED = new Set(["write_file", "run_in_sandbox"]);
 const CLOSED = new Set(["applied", "denied", "rejected", "unavailable", "stopped", "expired"]);
 
 interface ModelAction {
@@ -451,16 +459,41 @@ async function applyAction(
   action: ModelAction,
   mode: "once" | "always",
 ): Promise<{ exitCode: number; stdout: string; applied: boolean }> {
-  if (
-    FORBIDDEN.has(action.name) ||
-    (!UNAVAILABLE.has(action.name) && action.name !== "write_file")
-  ) {
+  if (FORBIDDEN.has(action.name) || (!UNAVAILABLE.has(action.name) && !APPLIED.has(action.name))) {
     await appendJson(file, { type: "rejected" });
     return { exitCode: 1, stdout: ROLE_TEXT.cannot, applied: false };
   }
   if (UNAVAILABLE.has(action.name)) {
     await appendJson(file, { type: "unavailable" });
     return { exitCode: 0, stdout: ROLE_TEXT.unavailable, applied: false };
+  }
+  if (action.name === "run_in_sandbox") {
+    const argv = parseArgv(action.inputs.argv);
+    if ("error" in argv) {
+      await appendJson(file, { type: "rejected" });
+      return { exitCode: 1, stdout: ROLE_TEXT.cannot, applied: false };
+    }
+    if (mode === "always" && !(await listedSandboxCommand(root, argv))) {
+      await appendJson(file, { type: "rejected" });
+      return { exitCode: 1, stdout: ROLE_TEXT.cannot, applied: false };
+    }
+    const change = await resolveSandboxChange(
+      root,
+      typeof action.inputs.change === "string" ? action.inputs.change : undefined,
+    );
+    if (typeof change !== "string") {
+      await appendJson(file, { type: "rejected" });
+      return { exitCode: 1, stdout: change.error, applied: false };
+    }
+    const ran = await runInSandbox(root, change, argv);
+    if (ran.exitCode !== 0) {
+      await appendJson(file, { type: "applied", name: "run_in_sandbox", exitCode: ran.exitCode });
+      return { exitCode: 1, stdout: ran.stdout, applied: true };
+    }
+    if (mode === "always")
+      await saveRule(root, roleName, { name: action.name, inputs: action.inputs });
+    await appendJson(file, { type: "applied", name: "run_in_sandbox", exitCode: 0 });
+    return { exitCode: 0, stdout: ran.stdout, applied: true };
   }
   const path = action.inputs.path;
   const contents = action.inputs.contents;
@@ -522,10 +555,7 @@ async function finishRun(
   if (guide) return finishGuideRun(root, file, role, final, runId, guide.changeDir);
   const action = final.action;
   if (!action) return ok(final.text, runId);
-  if (
-    FORBIDDEN.has(action.name) ||
-    (!UNAVAILABLE.has(action.name) && action.name !== "write_file")
-  ) {
+  if (FORBIDDEN.has(action.name) || (!UNAVAILABLE.has(action.name) && !APPLIED.has(action.name))) {
     await appendJson(file, { type: "rejected" });
     return fail(linesOf(final.text, ROLE_TEXT.cannot), runId);
   }
@@ -537,7 +567,7 @@ async function finishRun(
     sameInputs(rule.inputs, action.inputs)
   ) {
     const applied = await applyAction(root, file, role.name, action, "always");
-    const stdout = applied.applied ? final.text : linesOf(final.text, applied.stdout);
+    const stdout = linesOf(final.text, applied.stdout);
     return applied.exitCode === 0 ? ok(stdout, runId) : fail(stdout, runId);
   }
   const expiresAt = new Date(now.getTime() + minutes * 60_000).toISOString();
@@ -586,6 +616,12 @@ export async function runRole(root: string, input: RunRoleInput): Promise<RoleCo
     if (!(await readRole(root, name))) return fail(ROLE_TEXT.notFound);
     const latest = await latestRunFile(root, name);
     if (!latest) return fail(ROLE_TEXT.runNotFound);
+    try {
+      const change = await resolveSandboxChange(root, input.change);
+      if (typeof change === "string") await stopSandboxCommand(root, change);
+    } catch {
+      // Stop still records the run when the project has no sandbox.
+    }
     await appendJson(latest, { type: "stopped" });
     return ok();
   }

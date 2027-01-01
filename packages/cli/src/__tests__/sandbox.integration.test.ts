@@ -98,6 +98,8 @@ describe("sdd sandbox", () => {
     const help = runSdd(root, ["sandbox", "--help"]);
     expect(help.stdout).toContain("open");
     expect(help.stdout).toContain("list");
+    expect(help.stdout).toContain("run");
+    expect(help.stdout).toContain("stop");
     expect(help.stdout).toContain("close");
     expect(help.stdout).toContain("inspect");
     expect(help.stdout).toContain("prune");
@@ -122,6 +124,44 @@ describe("sdd sandbox", () => {
     expect(escaped.status).toBe(1);
     expect(escaped.stdout).toContain("path separator");
     expect(await readFile(join(root, "README.md"), "utf8")).toBe("keep\n");
+  });
+
+  it("runs a command in the sandbox and stores the log", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-sandbox-cli-run-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    git(root, ["init", "-b", "main"]);
+    git(root, ["config", "user.email", "sdd-test@example.com"]);
+    git(root, ["config", "user.name", "sdd test"]);
+    git(root, ["config", "commit.gpgsign", "false"]);
+    git(root, ["config", "core.fsmonitor", "false"]);
+    await writeFile(join(root, "README.md"), "keep\n");
+    git(root, ["add", "README.md"]);
+    git(root, ["commit", "-m", "start"]);
+    expect(runSdd(root, ["new", "Sandbox run", "-w", "hotfix", "-y", "--no-agent"]).status).toBe(0);
+    const id =
+      (await readdir(join(root, "changes"), { withFileTypes: true })).find((entry) =>
+        entry.isDirectory(),
+      )?.name ?? "";
+    const ran = runSdd(root, [
+      "sandbox",
+      "run",
+      "--change",
+      id,
+      "--argv",
+      JSON.stringify(["node", "-e", "process.stdout.write('cli-ok')"]),
+    ]);
+    expect(ran.status, ran.stderr + ran.stdout).toBe(0);
+    expect(ran.stdout).toContain("cli-ok");
+    expect(ran.stdout).toContain("logs/latest.json");
+    const fast = runSdd(root, ["sandbox", "run", "--change", id, "--argv", '["true"]']);
+    expect(fast.status, fast.stderr + fast.stdout).toBe(0);
+    expect(fast.stdout).toContain("exit 0");
+    const echoed = runSdd(root, ["sandbox", "run", "--change", id, "--argv", '["echo","hi"]']);
+    expect(echoed.status, echoed.stderr + echoed.stdout).toBe(0);
+    expect(echoed.stdout).toContain("hi");
+    const closed = runSdd(root, ["sandbox", "close", id]);
+    expect(closed.status, closed.stderr + closed.stdout).toBe(0);
   });
 
   it("accepts close --change and discards edits only with --force", async () => {
