@@ -32,21 +32,21 @@ node --version
 Install once. Use the current release:
 
 ```bash
-npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 ```
 
-Current npm skips dependency install scripts unless you allow them. Search needs `better-sqlite3`, and embeddings need `onnxruntime-node`. `sdd doctor` loads both modules. If either is missing or not built, doctor prints that install command and exits 1.
+Current npm skips dependency install scripts unless you allow them. Search needs `better-sqlite3`, and embeddings need `onnxruntime-node`. `@structured-vibe-coding/core` also runs a postinstall (`ensure-onnx-cpu`) that keeps the CPU fallback. `sdd doctor` loads both modules. If either is missing or not built, doctor prints that install command and exits 1.
 
 On Linux x64, `onnxruntime-node` also downloads an optional GPU archive. That archive can return 404. The CPU build is already in the package, and a failed GPU download does not stop this install. If doctor still reports `onnxruntime-node` missing, reinstall the CPU build:
 
 ```bash
-ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 ```
 
 To allow the same scripts for later global installs, then install again:
 
 ```bash
-npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
+npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user
 ```
 
 Or, on its own, the release this page was checked against:
@@ -407,7 +407,7 @@ Verify checklist: 0 ticked, 1 unticked
 | What you see | What to do |
 |--------------|------------|
 | `sdd: command not found` | Install again, or use `npx @structured-vibe-coding/cli` |
-| `✗ better-sqlite3` or `✗ onnxruntime-node` from `sdd doctor` | The native install script did not run. Run `npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli`, or `npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user` and install again |
+| `✗ better-sqlite3` or `✗ onnxruntime-node` from `sdd doctor` | The native install script did not run. Run `npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli`, or `npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user` and install again |
 | `✗ Node.js … (FAIL: Node 20+ required)` from `sdd doctor` | Install Node.js 20 or newer. Node 24 is recommended. Node 20–23 warns and still runs |
 | `next` says `intent.md` is incomplete | Paste the sample intent above |
 | Doctor before setup exits 1 on `SDD init` | Run `sdd setup --yes --no-agent`, then `sdd doctor` |

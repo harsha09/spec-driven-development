@@ -72,10 +72,10 @@ describe("native dependency check", () => {
     expect(view.fix).toBe(NATIVE_DEPS_INSTALL_COMMAND);
     expect(view.config).toBe(NATIVE_DEPS_CONFIG_COMMAND);
     expect(view.fix).toBe(
-      "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli",
+      "npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli",
     );
     expect(view.config).toBe(
-      "npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user",
+      "npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user",
     );
     expect(view.cpuFix).toBe(NATIVE_DEPS_CPU_INSTALL_COMMAND);
     expect(view.cpuFix).toContain("ONNXRUNTIME_NODE_INSTALL_CUDA=skip");

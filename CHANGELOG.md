@@ -10,6 +10,7 @@ Release notes for each version are also generated on the GitHub Releases page wh
 - **Unchecked boxes block.** Unticked tasks and verify checklist items now block `sdd next` and `sdd complete`. Use `--allow-unchecked`, or set `policy.task_checks: warn`, to override (#197).
 - **Sandbox verify.** With a sandbox open, a stage that names verify commands needs a passing `sdd verify` log at the sandbox HEAD before it can complete. Stock workflows with no verify commands still complete (#209, #210).
 - Unknown commands and flags now exit with code 2 (#180). The `sdd search` and `sdd workflows` defaults changed (#195).
+- Gate verdicts store the head SHA. `sdd gate status` and `sdd merge` refuse a stale, failed, or missing required gate (#174).
 
 ### New
 
@@ -20,11 +21,22 @@ Release notes for each version are also generated on the GitHub Releases page wh
 - Skip all optional clarify and brainstorm stages in one command (#203).
 - A feature stage-to-file map and stage-aware artifact hints (#201).
 - Plain `sdd metrics` finds sessions on its own (#166), and `sdd doctor` detects missing native modules (#172).
+- `sdd go` asks clarifying questions from a gap check, capped per workflow, with proposed defaults (#167).
+- Domain rulings can be recorded as linkable decision records with `sdd decision add` and `sdd decision show` (#169).
+- Backport twins: `sdd backport open`, `check`, and `waive`, with a parity check against the main-line change (#175).
+- Review and sign-off templates include Verdict, Severity, and SHA (#179).
+- `sdd list` prints each change id, status, and title. `sdd --version` and `sdd doctor` compare the installed build with `.sdd/sdd-pin.yaml` (#197).
 
 ### Fixed
 
 - `--no-agent` commands exit once the change is saved (#196).
 - Sandbox lease locking: a stale lock is claimed safely, and prune never drops a sandbox that is still opening (#208).
+- A failed human gate now names `sdd team signoff` instead of `sdd gate approve` (#171).
+- A role created from a template shows as stock until the file is edited (#176).
+- `sdd merge` passes an explicit merge method (`--merge` by default; `--method` can choose squash or rebase) (#177).
+- Backport twins cherry-pick only the change commits, with `-x` so each twin commit names its source (#178).
+- Linux x64 install no longer fails when the optional GPU archive returns 404; the CPU build stays in place (#198).
+- `sdd new` and `sdd next` leave a tracked `.sdd/protocol.md` unchanged (#197).
 
 ## 0.25.0 (19/11/2026)
 

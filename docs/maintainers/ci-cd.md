@@ -46,6 +46,7 @@ After `pnpm install`, a **pre-commit** hook runs `pnpm typecheck`, `pnpm lint`, 
 | `bump` | no (`auto`) | `auto` (conventional commits since the last tag), `patch`, `minor`, `major` |
 | `npm_tag` | no (`latest`) | npm dist-tag |
 | `dry_run` | no (`false`) | Runs the gates, bump, build, test and smoke only. No npm publish, push, tag or GitHub Release |
+| `skip_publish` | no (`false`) | Skips npm publish when the bumped version is already on both packages. Still commits, tags, and creates the GitHub Release. Use this to finish a run that published and then stopped |
 
 CLI equivalent:
 
@@ -75,6 +76,8 @@ re-check origin/main is still <sha>           else fail, nothing published
         ↓
 npm publish @structured-vibe-coding/core, then @structured-vibe-coding/cli
         ↓
+wait up to about 15 minutes with backoff for npm view; if the version is still hidden, warn that npm is still processing and continue
+        ↓
 commit chore(release): vX.Y.Z [skip release] with the package.json files and those two docs, tag vX.Y.Z, push (fast-forward)
         ↓
 GitHub Release vX.Y.Z (generated notes)
@@ -96,7 +99,9 @@ From commit subjects **since the last git tag**:
 
 ### “There are no new packages that should be published”
 
-Both packages already have this version. `scripts/ensure-unpublished-version.mjs` patch-bumps until one package is free. When only one package has the version, the publish script skips that package and publishes the other. After a publish, `npm view` is retried for about five minutes, because the registry can accept a version and still hide it from `npm view`.
+Both packages already have this version. `scripts/ensure-unpublished-version.mjs` patch-bumps until one package is free. When only one package has the version, the publish script skips that package and publishes the other. After a successful publish, `npm view` is retried for up to about 15 minutes with backoff, because the registry can accept a version and still hide it from `npm view`. If the version is still hidden after that wait, the script warns that npm is still processing and the workflow continues to the release commit, tag, and GitHub Release. A publish that itself failed still stops the job.
+
+If a previous run published the version and then stopped before the commit, tag, or GitHub Release, dispatch again with the same QA-passed `sha` and `skip_publish: true`. The bump recreates that version. The run checks that both packages already show it on npm, skips publish, and finishes the commit, tag, and GitHub Release.
 
 ### Build from a SHA without publishing (QA / pinned consumers)
 
@@ -166,15 +171,15 @@ No secrets. Quality gate only (build, typecheck, test, CLI smoke, npm pack dry-r
 ## Install after a successful release
 
 ```bash
-npm install -g --allow-scripts=better-sqlite3,onnxruntime-node @structured-vibe-coding/cli
+npm install -g --allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core @structured-vibe-coding/cli
 sdd --help
 sdd doctor
 ```
 
-Current npm skips dependency install scripts unless you allow them. `better-sqlite3` and `onnxruntime-node` need those scripts. To allow them for later global installs, then install again:
+Current npm skips dependency install scripts unless you allow them. `better-sqlite3` and `onnxruntime-node` need those scripts. `@structured-vibe-coding/core` also runs a postinstall (`ensure-onnx-cpu`) that keeps the CPU fallback. To allow them for later global installs, then install again:
 
 ```bash
-npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
+npm config set allow-scripts=better-sqlite3,onnxruntime-node,@structured-vibe-coding/core --location=user
 ```
 
 ---
@@ -187,8 +192,8 @@ npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
 | Release run fails "not on main" | The `sha` is from a branch or was rebased away. Use a commit on `main` |
 | Cannot push release commit | Enable **Read and write** workflow permissions |
 | `403` or `E404` npm publish | Token lacks write permission for the `@structured-vibe-coding` scope **or** you are using a classic npm token that bypasses 2FA (npm is restricting these for publishing). Create a **Granular Access Token** with "Read and write" for Packages (scoped to packages you maintain), store it as the `NPM_TOKEN` secret, and re-run. See the script output for the exact npm guidance link. |
-| Version already on both packages | The workflow patch-bumps until one package is free, or dispatch with a higher `bump` |
-| `npm view` misses a version that just published | The publish script waits about five minutes. A version already on one package is skipped and the other package still publishes |
+| Version already on both packages | The workflow patch-bumps until one package is free, or dispatch with a higher `bump`. To finish the commit, tag, and GitHub Release for a version that is already on npm, dispatch with `skip_publish` |
+| `npm view` misses a version that just published | The publish script waits up to about 15 minutes with backoff and then warns that npm is still processing. The release commit, tag, and GitHub Release still run. A version already on one package is skipped and the other package still publishes |
 
 ---
 
