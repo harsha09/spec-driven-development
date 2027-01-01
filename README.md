@@ -27,7 +27,7 @@ The `feature` workflow uses plain names in docs (`spec`, `plan`, …) that do no
 
 Optional stages (`clarify_intent`, `brainstorm`, `clarify_design`, `clarify_tasks`) add clarify or brainstorm files when you need them; skip with `sdd skip <stage> -r "…"`.
 
-This page matches CLI **0.25.0** (`sdd --version`). `npm view @structured-vibe-coding/cli version` prints the current npm release.
+This page matches CLI **0.26.0** (`sdd --version`). `npm view @structured-vibe-coding/cli version` prints the current npm release.
 
 ## Install and check the version
 
@@ -60,7 +60,7 @@ npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
 The release this page was checked against:
 
 ```bash
-npm install -g @structured-vibe-coding/cli@0.25.0
+npm install -g @structured-vibe-coding/cli@0.26.0
 ```
 
 Then confirm what you have, and what the registry currently marks as latest:

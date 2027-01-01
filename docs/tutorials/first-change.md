@@ -13,7 +13,7 @@ You install `sdd`, start one simulated change, write a short note in the project
 | **You need** | Node 20+ (24 recommended) and a folder for an app (or an empty folder). |
 | **You will do** | `setup` → `new` → write `intent.md` → `next` → `next` → write a result note → `verify` → `complete` |
 | **Install** | [`@structured-vibe-coding/cli`](https://www.npmjs.com/package/@structured-vibe-coding/cli) |
-| **Checked with** | CLI **0.25.0** |
+| **Checked with** | CLI **0.26.0** |
 
 This tutorial uses `--no-agent` the whole way, so no AI window opens. One path only: the commands below. `sdd go`, other hosts, and a build from source can wait.
 
@@ -52,7 +52,7 @@ npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
 Or, on its own, the release this page was checked against:
 
 ```bash
-npm install -g @structured-vibe-coding/cli@0.25.0
+npm install -g @structured-vibe-coding/cli@0.26.0
 ```
 
 The first command is also how you upgrade. Then:
@@ -62,7 +62,7 @@ sdd --version
 npm view @structured-vibe-coding/cli version
 ```
 
-`npm view @structured-vibe-coding/cli version` prints the current npm release. This page matches CLI **0.25.0**. If a line on your machine differs, trust `sdd --version` and `sdd <command> --help`.
+`npm view @structured-vibe-coding/cli version` prints the current npm release. This page matches CLI **0.26.0**. If a line on your machine differs, trust `sdd --version` and `sdd <command> --help`.
 
 Node 20+ (24 recommended). `engines.node` is `>=20`. `sdd doctor` fails below Node 20. On Node 20–23 it warns and does not fail. Node 24 prints the version and no extra requirement text. A Node 20.19.5 warning line is `v20.19.5 (WARN: Node 20–23 works but isn't recommended; Node 24 is recommended)`. This is not long-term support for Node 20.
 
