@@ -97,7 +97,8 @@ The `ask_human_when` entries in a role file are triggers, not questions. `sdd go
 | `sdd list` | Ids, titles, and status for open and archived changes | Find an id |
 | `sdd list --status completed` | Only changes in that status (`in_progress`, `completed`, `blocked`, `abandoned`) | Filter |
 | `sdd sync <change>` | Update recorded verification SHAs to the open sandbox HEAD, or to the project `git rev-parse HEAD` when no sandbox is open | After a new commit |
-| `sdd check` | Decision references, open questions on the spec, optional forbidden personal-data scan on git-tracked files (path and line only—never the matched literal), persona validation, and backport twin state for the active change (`-c` / `--change`) | Before push or merge |
+| `sdd check` | Decision references, open questions on the spec, spec-to-test traceability, optional forbidden personal-data scan on git-tracked files (path and line only—never the matched literal), persona validation, and backport twin state for the active change (`-c` / `--change`) | Before push or merge |
+| `sdd trace` | Requirement → acceptance → test matrix for the active change. `--json` prints the same matrix as JSON | Before review |
 | `sdd metrics` | Find agent session logs for this project in each host's default location (Claude Code `~/.claude/projects/`, Codex `~/.codex/sessions/`, Grok `~/.grok/sessions/`), import only new usage, then print the change report. Matches logs to this repo by working directory and to a change by a recorded session or launch window, then by phase time. Running it twice gives the same totals. `--change <id>` limits it to one change; `--all` covers every change. When nothing is found it lists every place searched. Only usage fields (model, token counts, timestamps, session id) are read; prompt and response text is never read into storage. | Review token use |
 | `sdd metrics import <session-log>` | Import measured Claude Code or Codex JSONL, a Grok `usage.json`, or a Grok session directory into the active change; use `--change <id>` for another change | Review token use |
 | `sdd report` | Print active time, human wait, measured tokens, and cost for the active change. Use `--change <id>` to select one change. | After metrics exist |
@@ -162,7 +163,7 @@ On Windows, and in a pid namespace that cannot read another process command line
 ## About the AI opening
 
 Most process commands refresh a short handoff and may open your AI.
-**Never open AI:** `status`, `list`, `report`, `cost`, `search`, `init`, `workflows`, `context`, `backlog list`, `help`, `doctor`, `gate status`, `gate record`, `merge`.
+**Never open AI:** `status`, `list`, `report`, `cost`, `search`, `init`, `workflows`, `context`, `backlog list`, `help`, `doctor`, `gate status`, `gate record`, `merge`, `trace`.
 
 `sdd doctor` loads `better-sqlite3` and `onnxruntime-node`. Current npm skips their install scripts unless you allow them, so a global install can succeed while the native build is missing. When a module is missing or not built, doctor exits 1 and prints:
 
@@ -226,6 +227,16 @@ Related change specs and memory pages can be packed as a short extractive summar
 
 `sdd sync <change>` only updates local change metadata and SDD-marked verification output. It does not create a commit or update a hosted PR body; verify checks recorded SHA/count references before reporting PASS. When a sandbox is open, those SHAs are the sandbox worktree HEAD. After a sandbox commit, run `sdd verify` so the commands run again on the new HEAD. A filled results page keeps earlier run sections; verify marks those older markers superseded and checks the latest marker for the stage. Run the relevant checks on the new commit before treating a sync as fresh test evidence.
 
+## Spec-to-test traceability
+
+A spec can give each requirement a stable id such as `R-1` or `R-001`, and each acceptance case an id such as `AC-7`. The shipped templates already include those ids. A row whose requirement text is still empty is ignored.
+
+Tests name the ids in a comment tag (`req: R-1`) or in the test name. Defaults cover TypeScript (`*.test.ts`, `*.spec.ts`, `__tests__/`), Rust (`tests/`, `*_test.rs`), and Python (`test_*.py`, `*_test.py`, `tests/`). Override the tag or the file conventions under `trace` in `.sdd/config.yaml`. A change pack may also keep `trace.yaml`, a map of id to test files.
+
+`sdd trace` prints the matrix. `sdd trace --json` prints the same data as JSON. `sdd check` reports a requirement or acceptance id with no test, a test that names an id the spec no longer declares, and a tagged test that names no id. Renaming `R-1` to `R-2` without updating the tests shows both gaps.
+
+A spec with no ids is left alone: `sdd check` prints `Traceability: no requirement ids.` and does not fail. `policy.trace_checks` is `warn` by default, so gaps print and the command continues. Set it to `strict` to fail `sdd check` and `sdd merge`. `trace.allow` lists ids that may have no test.
+
 ## Stage gates
 
 A soft gate warns when its checklist is unsigned and still lets `sdd next` continue. You can ignore that warning, or sign off with `sdd gate approve -s intent -n "scope is clear"`. A hard gate stops `sdd next` until the same approve command, or until `sdd team signoff` when the approver is a person.
@@ -238,7 +249,7 @@ A workflow names the gates that change type needs before merge. `review`, `qa`, 
 
 `sdd gate status` compares those records to the local Git HEAD. A required gate is `fresh` when its latest verdict on that SHA is `pass` or `pass-with-notes`, `failed` when that verdict is `fail`, `stale` when the verdict names another SHA, and `missing` when nothing is recorded. A new commit makes the old verdicts stale. The command exits 1 when any required gate is not fresh.
 
-`sdd merge --check` uses the same rule and does not merge. `sdd merge` refuses on a stale, failed, or missing required gate. When every required gate is fresh, it merges that change's pull request with an explicit method (`--method merge`, `squash` or `rebase`, default `merge`, because `gh` cannot prompt for one) and passes the checked SHA as a head-match guard, so a push during the merge fails instead of landing on a different commit. If HEAD moves after the check and before the merge starts, the merge does not run.
+`sdd merge --check` uses the same rule and does not merge. When `policy.trace_checks` is `strict`, merge also refuses spec-to-test gaps. `sdd merge` refuses on a stale, failed, or missing required gate. When every required gate is fresh, it merges that change's pull request with an explicit method (`--method merge`, `squash` or `rebase`, default `merge`, because `gh` cannot prompt for one) and passes the checked SHA as a head-match guard, so a push during the merge fails instead of landing on a different commit. If HEAD moves after the check and before the merge starts, the merge does not run.
 
 ---
 

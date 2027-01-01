@@ -18,7 +18,7 @@ sdd use feature -r "grew past hotfix"
 
 ## Project defaults
 
-`.sdd/config.yaml` holds paths, `archive_on_complete`, and recommend settings.
+`.sdd/config.yaml` holds paths, `archive_on_complete`, and recommend settings. `policy.trace_checks` is `warn` or `strict` for spec-to-test gaps. `trace.tag`, `trace.allow`, and `trace.languages` set the test tag, the ids that may have no test, and the TypeScript, Rust, and Python file conventions.
 
 Ship your own pack by copying a default workflow and editing stages and artifacts.
 

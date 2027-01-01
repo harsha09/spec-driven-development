@@ -10,6 +10,7 @@ function isPlaceholderCell(cell: string): boolean {
   const text = cell.trim();
   if (!text) return true;
   if (/^\d+$/.test(text)) return true;
+  if (/^(?:R|AC)-\d+$/i.test(text)) return true;
   if (PLACEHOLDER_WORD.test(text)) return true;
   if (/^[-–—_.:]+$/.test(text)) return true;
   return false;
@@ -95,7 +96,7 @@ function isInstructionalLine(line: string): boolean {
   if (/^Summary:\s*One or two sentences\b/i.test(text)) return true;
   if (/^Requirements:\s*R-\d+\s*$/i.test(text)) return true;
   if (/^One or two sentences\b/i.test(text)) return true;
-  if (/^R-\d+$/i.test(text)) return true;
+  if (/^(?:R|AC)-\d+$/i.test(text)) return true;
   if (/^(?:planned|must|should|feature)$/i.test(text)) return true;
   if (/^How to write a feature$/i.test(text)) return true;
   if (/^paste local commands$/i.test(text)) return true;

@@ -1075,6 +1075,7 @@ export function renderProtocolMd(
     "4. **Local verify** is part of done when the workflow has a verify stage: `sdd verify`.",
     "5. Prefer small, reviewable diffs.",
     "6. **Required stage artifacts must be substantive** — not empty templates. Design cannot be skipped via empty design.md.",
+    "7. **Keep requirement ids stable.** When the spec declares `R-` or `AC-` ids, name them in tests with `req: R-1` (or the configured tag).",
     "",
     "## Commands (human / shell)",
     "",

@@ -6,6 +6,7 @@ import { pathExists, readYaml, writeYaml } from "./fs.js";
 import { getHeadSha } from "./git-head.js";
 import type { Config, Workflow } from "./schemas.js";
 import { nowIso } from "./slug.js";
+import { runTraceCheck } from "./trace.js";
 
 const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const GATE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -401,6 +402,10 @@ export async function mergeChange(options: MergeChangeOptions): Promise<MergeCha
   );
   const blocked = gateBlock(report);
   if (blocked) return { ok: false, message: blocked };
+  const trace = await runTraceCheck(options.projectRoot, options.config, options.changeId);
+  if (trace.exitCode !== 0) {
+    return { ok: false, message: `Merge blocked: ${trace.stdout.replace(/\n/g, " ")}` };
+  }
   if (options.checkOnly) {
     return {
       ok: true,

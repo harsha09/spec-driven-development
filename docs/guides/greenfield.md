@@ -49,7 +49,7 @@ sdd greenfield "Team expense tracker for remote startups"
 You’ll walk four steps (fill a short file each time):
 
 1. **Vision** — who is it for, problem, how you know MVP worked  
-2. **Requirements** — clear “must / should” statements  
+2. **Requirements** — clear “must / should” statements, each with a stable `R-` id  
 3. **Features** — small items `F-001`, `F-002`, … (one PR each)  
 4. **Architecture** — simple system shape (keep it modest)
 

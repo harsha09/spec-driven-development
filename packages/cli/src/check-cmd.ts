@@ -8,6 +8,7 @@ import {
   runDecisionCheck,
   runOpenQuestionsCheck,
   runPersonalDataGuard,
+  runTraceCheck,
   saveChangeMeta,
   tasksMissingTwinPr,
 } from "@structured-vibe-coding/core";
@@ -26,7 +27,7 @@ export const checkCmd = defineCommand({
   meta: {
     name: "check",
     description:
-      "Check decision references, open questions, forbidden personal data, personas, and backport planning for the active change",
+      "Check decision references, open questions, spec-to-test traceability, forbidden personal data, personas, and backport planning for the active change",
   },
   args: {
     change: { type: "string", description: "Change id", alias: "c" },
@@ -50,6 +51,9 @@ export const checkCmd = defineCommand({
       const questions = await runOpenQuestionsCheck(questionDir);
       if (questions.exitCode !== 0) exitCode = questions.exitCode;
       if (questions.stdout) sections.push(questions.stdout);
+      const trace = await runTraceCheck(root, config, changeIdForGuard);
+      if (trace.exitCode !== 0) exitCode = trace.exitCode;
+      if (trace.stdout) sections.push(trace.stdout);
       const guard = await runPersonalDataGuard(root, config, changeIdForGuard);
       if (guard.exitCode !== 0) exitCode = guard.exitCode;
       if (guard.stdout) sections.push(guard.stdout);
