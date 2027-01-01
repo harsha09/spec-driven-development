@@ -392,6 +392,34 @@ describe("requirement confidence check and status", () => {
     expect(listed.stdout).not.toContain("R2 [unset] — Support CSV.");
   });
 
+  it("links design.md R1 and R2 to the explicit flat requirements", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- Export reports.
+- R1: Import reports.
+- R2: Delete reports.
+`,
+      "utf8",
+    );
+    await writeFile(
+      join(ctx.path, "design.md"),
+      "# Design\n\n## Approach\n\nImplement R1 and R2.\n",
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("R3 [unset] — Export reports.");
+    expect(listed.stdout).toContain("R1 [unset] — Import reports.");
+    expect(listed.stdout).toContain("R2 [unset] — Delete reports.");
+    expect(listed.stdout).toContain("design.md: R1 (unset), R2 (unset)");
+    expect(listed.stdout).not.toContain("R1-2");
+    expect(listed.stdout).not.toContain("R1 [unset] — Export reports.");
+  });
+
   it("fails check when two requirements share the same explicit id", async () => {
     const { ctx } = await featureProject();
     await writeFile(
