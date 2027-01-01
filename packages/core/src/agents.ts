@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "pathe";
-import { buildAgentPrompt, formatStatus } from "./agent-handoff.js";
+import { buildAgentPrompt, formatChangeStatus } from "./agent-handoff.js";
 import { buildContext, getActiveChangeId } from "./change-context.js";
 import { defaultConfig, loadConfig } from "./config.js";
 import { SddError } from "./errors.js";
@@ -992,7 +992,7 @@ ${teamBlock}`;
 
   const ctx = await buildContext(projectRoot, config, activeId);
   const handoff = await buildAgentPrompt(ctx, config, projectRoot);
-  const status = formatStatus(ctx);
+  const status = await formatChangeStatus(ctx);
 
   const body = `# SDD active context
 

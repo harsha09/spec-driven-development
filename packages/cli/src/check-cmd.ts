@@ -6,6 +6,7 @@ import {
   parseTasksBackportHints,
   resolveChangeId,
   runDecisionCheck,
+  runOpenQuestionsCheck,
   runPersonalDataGuard,
   saveChangeMeta,
   tasksMissingTwinPr,
@@ -25,7 +26,7 @@ export const checkCmd = defineCommand({
   meta: {
     name: "check",
     description:
-      "Check decision references, forbidden personal data, personas, and backport planning for the active change",
+      "Check decision references, open questions, forbidden personal data, personas, and backport planning for the active change",
   },
   args: {
     change: { type: "string", description: "Change id", alias: "c" },
@@ -43,6 +44,12 @@ export const checkCmd = defineCommand({
       const changeIdForGuard = hasChange
         ? await resolveChangeId(root, config, args.change)
         : undefined;
+      const questionDir = changeIdForGuard
+        ? (await buildContext(root, config, changeIdForGuard)).path
+        : undefined;
+      const questions = await runOpenQuestionsCheck(questionDir);
+      if (questions.exitCode !== 0) exitCode = questions.exitCode;
+      if (questions.stdout) sections.push(questions.stdout);
       const guard = await runPersonalDataGuard(root, config, changeIdForGuard);
       if (guard.exitCode !== 0) exitCode = guard.exitCode;
       if (guard.stdout) sections.push(guard.stdout);

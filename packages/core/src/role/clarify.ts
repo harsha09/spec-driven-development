@@ -1,6 +1,7 @@
 import { join } from "pathe";
 import { type ModelLike, askModel, readWith } from "../ask.js";
 import { ensureDir, pathExists, readYaml, writeYaml } from "../fs.js";
+import { landClarifyAnswersInSpec } from "../open-questions.js";
 import { CLARIFY_GAPS, clarifyReplySchema } from "../reply-schemas.js";
 import type { Workflow } from "../schemas.js";
 import { clarifyGapPrompt } from "./prompts.js";
@@ -140,6 +141,7 @@ export function clarifyBody(state: ClarifyState): Record<string, unknown> {
 export async function writeClarifyFile(changeDir: string, state: ClarifyState): Promise<void> {
   await ensureDir(changeDir);
   await writeYaml(join(changeDir, CLARIFY_FILE), clarifyBody(state));
+  await landClarifyAnswersInSpec(changeDir, state);
 }
 
 export async function readClarifyFile(changeDir: string): Promise<ClarifyState | null> {

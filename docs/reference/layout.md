@@ -26,6 +26,7 @@ changes/              ← one folder per piece of work
   <id>/
     meta.yaml         ← stage + status
     *.md              ← short notes for this work
+    open-questions.yaml ← optional; same list can live in the spec
 domains/              ← optional extra docs by area
 AGENTS.md             ← tiny pointer for AIs
 # only for the AI you picked:

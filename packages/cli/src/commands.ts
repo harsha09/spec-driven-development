@@ -15,9 +15,9 @@ import {
   describeKept,
   formatBackportPlanningLines,
   formatChangeList,
+  formatChangeStatus,
   formatGateStatus,
   formatJsonSummary,
-  formatStatus,
   formatTokenInventory,
   gateVerdictStatus,
   generateCodeContext,
@@ -355,7 +355,7 @@ const newCmd = defineCommand({
       consola.log(`Stage:    ${ctx.meta.stage}`);
       consola.log(`Path:     ${ctx.displayPath}`);
       consola.log("");
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       consola.log("");
 
       const stage = getStage(ctx.workflow, ctx.meta, ctx.meta.stage);
@@ -451,7 +451,7 @@ const status = defineCommand({
       if (resolved.note) consola.info(resolved.note);
       const id = resolved.id;
       const ctx = await buildContext(root, config, id);
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       const planning = await formatBackportPlanningLines(ctx);
       if (planning.length) consola.log(planning.join("\n"));
       const metrics = await readChangeMetrics(root, config, id);
@@ -518,7 +518,7 @@ const next = defineCommand({
         consola.info("Already on the last stage (or no next stage).");
       }
       consola.log("");
-      consola.log(formatStatus(result.ctx));
+      consola.log(await formatChangeStatus(result.ctx));
       consola.log("");
       const launch = await launchConfiguredAgent({
         projectRoot: root,
@@ -575,7 +575,7 @@ const skip = defineCommand({
         }
         const result = await skipOptionalStages(root, config, id, reason);
         reportOptionalSkipBatch(result.ctx.workflow, result.skippedStageIds);
-        consola.log(formatStatus(result.ctx));
+        consola.log(await formatChangeStatus(result.ctx));
         consola.log("");
         const launch = await launchConfiguredAgent({
           projectRoot: root,
@@ -601,7 +601,7 @@ const skip = defineCommand({
       }
       const ctx = await skipStage(root, config, id, stageArg, reason);
       consola.success(`Skipped stage ${stageArg}`);
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       consola.log("");
       const launch = await launchConfiguredAgent({
         projectRoot: root,
@@ -631,7 +631,7 @@ const use = defineCommand({
       const id = await resolveChangeId(root, config, args.change);
       const ctx = await switchWorkflow(root, config, id, args.workflow, args.reason);
       consola.success(`Workflow set to ${args.workflow}`);
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       consola.log("");
       const launch = await launchConfiguredAgent({
         projectRoot: root,
@@ -718,7 +718,7 @@ const gate = defineCommand({
       } else {
         consola.success(`Gate ${past[action]} on ${stageId}`);
       }
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       const unconfirmed = await unconfirmedClarifyLine(ctx.path);
       if (unconfirmed) consola.warn(unconfirmed);
       consola.log("");
@@ -943,7 +943,7 @@ const greenfield = defineCommand({
       consola.log(`Stage:    ${ctx.meta.stage}`);
       consola.log(`Path:     ${ctx.displayPath}`);
       consola.log("");
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       consola.log("");
       consola.log(pc.bold("Next steps:"));
       consola.log(
@@ -1034,7 +1034,7 @@ const backlogStart = defineCommand({
       consola.log(`Stage:    ${ctx.meta.stage}`);
       consola.log(`Path:     ${ctx.displayPath}`);
       consola.log("");
-      consola.log(formatStatus(ctx));
+      consola.log(await formatChangeStatus(ctx));
       consola.log("");
       consola.log(
         pc.dim("Backlog status set to in_progress. When done: sdd verify → sdd complete"),
