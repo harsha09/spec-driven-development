@@ -65,6 +65,7 @@ sha == origin/main HEAD?                      else fail ("main has moved", lists
 git checkout --detach <sha>   (exactly that commit)
         ↓
 bump root + core + cli versions together (auto from commits since last tag, or forced)
+rewrite CLI **X.Y.Z** and @structured-vibe-coding/cli@X.Y.Z in README.md and docs/tutorials/first-change.md
         ↓
 build + typecheck + test + CLI smoke
         ↓
@@ -74,7 +75,7 @@ re-check origin/main is still <sha>           else fail, nothing published
         ↓
 npm publish @structured-vibe-coding/core, then @structured-vibe-coding/cli
         ↓
-commit chore(release): vX.Y.Z [skip release] on top of <sha>, tag vX.Y.Z, push (fast-forward)
+commit chore(release): vX.Y.Z [skip release] with the package.json files and those two docs, tag vX.Y.Z, push (fast-forward)
         ↓
 GitHub Release vX.Y.Z (generated notes)
 ```
@@ -120,6 +121,8 @@ pnpm version:minor
 pnpm version:major
 node scripts/bump-version.mjs --set 1.0.0
 ```
+
+The bump also rewrites the exact `CLI **X.Y.Z**` and `@structured-vibe-coding/cli@X.Y.Z` strings in `README.md` and `docs/tutorials/first-change.md`, so the released-version test still matches `packages/cli/package.json`. Other version mentions stay as they are. The release commit includes those two doc files with the three `package.json` files.
 
 ---
 
@@ -191,6 +194,6 @@ npm config set allow-scripts=better-sqlite3,onnxruntime-node --location=user
 
 ## Related
 
-- [`scripts/bump-version.mjs`](https://github.com/harsha09/spec-driven-development/blob/main/scripts/bump-version.mjs) — shared bump logic  
+- [`scripts/bump-version.mjs`](https://github.com/harsha09/spec-driven-development/blob/main/scripts/bump-version.mjs) — shared bump logic, including the README and first-change version strings  
 - [Product roadmap](https://github.com/harsha09/spec-driven-development/blob/main/ROADMAP.md) — P0–P3 priorities, meaning/non-goals for implementers (not CI-specific)  
 

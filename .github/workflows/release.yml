@@ -197,7 +197,7 @@ jobs:
           VERSION="${{ steps.final.outputs.version }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json packages/core/package.json packages/cli/package.json
+          git add package.json packages/core/package.json packages/cli/package.json README.md docs/tutorials/first-change.md
           if git diff --cached --quiet; then
             echo "No version file changes to commit"
           else
