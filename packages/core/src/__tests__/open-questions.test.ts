@@ -280,6 +280,21 @@ describe("planning gate", () => {
 
   it("still blocks planning when a sandbox is open, and sandbox verify still runs", async () => {
     const root = await gitRepo();
+    const workflowPath = join(root, ".sdd", "workflows", "feature.yaml");
+    const workflow = await readFile(workflowPath, "utf8");
+    await writeFile(
+      workflowPath,
+      workflow.replace(
+        "      commands: []",
+        [
+          "      commands:",
+          "        - name: t",
+          '          run: "true"',
+          "          required: true",
+        ].join("\n"),
+      ),
+      "utf8",
+    );
     const config = await loadConfig(root);
     const ctx = await createChange({
       projectRoot: root,
@@ -334,7 +349,9 @@ describe("planning gate", () => {
     expect(beforeVerify.errors.join("\n")).toMatch(/sandbox log/);
     const verified = await runLocalVerify(root, config, ctx.id);
     expect(verified.stageId).toBe("local_verify");
-    expect(verified.reason).toMatch(/no verify commands/);
+    expect(verified.ok, verified.reason).toBe(true);
+    const afterVerify = await canLeaveStage(await buildContext(root, config, ctx.id), config, root);
+    expect(afterVerify.errors.join("\n")).not.toMatch(/sandbox log/);
     expect((await closeSandbox(root, ctx.id, { force: true })).exitCode).toBe(0);
   });
 });
