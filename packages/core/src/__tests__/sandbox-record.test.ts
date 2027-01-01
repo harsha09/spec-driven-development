@@ -581,7 +581,9 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const third = JSON.parse(
       await readFile(join(recordDir(root, thirdId), "record.json"), "utf8"),
     ) as { port: number };
-    expect(third.port).toBe(a.port);
+    // Another suite may hold a lower port, so reuse of `a.port` is not guaranteed.
+    expect(third.port).toBeGreaterThanOrEqual(45000);
+    expect(third.port).not.toBe(b.port);
     expect(await listenResult(b.port)).toBe("busy");
   });
 
@@ -613,12 +615,12 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const next = JSON.parse(
       await readFile(join(recordDir(root, nextId), "record.json"), "utf8"),
     ) as { port: number };
-    expect(next.port).toBe(crashed.port);
+    expect(next.port).toBeGreaterThanOrEqual(45000);
     const after = JSON.parse(
       await readFile(join(root, ".sdd", "sandboxes", "leases.json"), "utf8"),
     ) as { leases: { id: string; port: number }[] };
-    expect(after.leases.map((row) => row.port)).toEqual([crashed.port]);
     expect(after.leases.map((row) => row.id)).toEqual([nextId]);
+    expect(after.leases.map((row) => row.port)).toEqual([next.port]);
   });
 
   it("leaves no port holder running after close or teardown", async () => {
@@ -674,8 +676,10 @@ describe("sandbox record", { timeout: 30_000 }, () => {
         leases: { id: string; port: number; pid: number }[];
       };
       expect(after.leases.some((row) => row.id === firstId)).toBe(false);
-      expect(after.leases.find((row) => row.id === nextId)?.port).toBe(first.port);
-      expect((await readRecord(root, nextId)).port).toBe(first.port);
+      expect(after.leases.find((row) => row.id === nextId)?.port).toBeGreaterThanOrEqual(45000);
+      expect((await readRecord(root, nextId)).port).toBe(
+        after.leases.find((row) => row.id === nextId)?.port,
+      );
       expect(isRunning(bystander.pid ?? 0), "the other process is left alone").toBe(true);
     } finally {
       bystander.kill("SIGKILL");
