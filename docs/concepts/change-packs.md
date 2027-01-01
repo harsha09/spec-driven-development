@@ -43,6 +43,10 @@ Edit the block in the spec, or keep the same fields in `open-questions.yaml` in 
   status: open
 ```
 
+## Requirement ids
+
+Give each requirement a stable id (`R-1`) and each acceptance case an id (`AC-1`). Tests name those ids with `req: R-1`, or list them in the change pack `trace.yaml`. `sdd trace` prints the matrix. `sdd check` reports a requirement with no test and a test that names an id the spec does not declare. A spec with no ids is unchanged. See [Spec-to-test traceability](../reference/cli#spec-to-test-traceability).
+
 A spec with no `Open questions` section still works. `sdd check` lists the entries. `sdd status` shows deferred questions and their reasons. Leaving the spec, and moving into the plan, stops while any question is `open` or `needs-owner-call`, or while a deferred question has no reason. The stop names the question and its owner. If `open-questions.yaml` is present and is not valid YAML, `sdd check` and the planning gate fail with that parse error. Answers from the clarify step are written onto this same list.
 
 ## Layout

@@ -153,6 +153,12 @@ export const ConfigSchema = z.object({
        * warn: print the same counts and continue.
        */
       task_checks: z.enum(["strict", "warn"]).default("strict"),
+      /**
+       * strict: `sdd check` and `sdd merge` stop on spec-to-test gaps.
+       * warn: print the same gaps and continue. Default warn so a spec with
+       * no requirement ids, and a project that has not opted in, stay quiet.
+       */
+      trace_checks: z.enum(["strict", "warn"]).default("warn"),
     })
     .prefault({}),
   jenkins: z
@@ -185,6 +191,28 @@ export const ConfigSchema = z.object({
       project_dir: z.string().default("personas"),
       /** Project-relative to `.sdd/`, for example `personas.schema.json`. */
       schema_file: z.string().optional(),
+    })
+    .prefault({}),
+  /**
+   * Spec-to-test traceability. Requirement ids that may have no test, the
+   * comment tag tests use, and per-language test file conventions.
+   */
+  trace: z
+    .object({
+      allow: z.array(z.string().trim().min(1)).default([]),
+      tag: z.string().trim().min(1).default("req:"),
+      languages: z
+        .record(
+          z.string(),
+          z.object({
+            extensions: z.array(z.string()).default([]),
+            dirs: z.array(z.string()).default([]),
+            name_includes: z.array(z.string()).default([]),
+            name_prefixes: z.array(z.string()).default([]),
+            name_suffixes: z.array(z.string()).default([]),
+          }),
+        )
+        .default({}),
     })
     .prefault({}),
 });

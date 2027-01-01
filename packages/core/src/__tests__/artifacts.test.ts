@@ -35,6 +35,14 @@ describe("isSubstantiveArtifactContent", () => {
     expect(isSubstantiveArtifactContent("<!-- todo -->\n# X\n\n- TBD\n")).toBe(false);
   });
 
+  it("treats requirement-id template rows as non-substantive", () => {
+    expect(
+      isSubstantiveArtifactContent(
+        "# Feature\n\n## Requirements\n\n| ID | Requirement |\n|----|-------------|\n| R-1 | |\n| R-2 | |\n",
+      ),
+    ).toBe(false);
+  });
+
   it("handles many repeated <!-- without hanging", () => {
     const prefix =
       "# Feature\n\nUsers need CSV export for filtered report rows with streaming for large sets.\n";

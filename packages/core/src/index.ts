@@ -169,3 +169,29 @@ export type {
   OpenQuestion,
   OpenQuestionStatus,
 } from "./open-questions.js";
+export {
+  extractSpecItemIds,
+  isAcceptanceId,
+  isRequirementId,
+  isSpecItemId,
+  parseSpecItems,
+  specItemKind,
+} from "./requirements.js";
+export type { SpecItem, SpecItemKind } from "./requirements.js";
+export {
+  DEFAULT_TRACE_LANGUAGES,
+  buildTraceMatrix,
+  formatTraceGaps,
+  formatTraceJson,
+  formatTraceTable,
+  runTraceCheck,
+  runTraceCommand,
+} from "./trace.js";
+export type {
+  TraceCheckResult,
+  TraceGapUnknown,
+  TraceLanguageConvention,
+  TraceMatrix,
+  TraceRow,
+  TraceTestRef,
+} from "./trace.js";

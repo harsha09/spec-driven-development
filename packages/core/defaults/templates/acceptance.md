@@ -4,10 +4,10 @@
 
 ## Cases
 
-| # | Persona | Scenario | Expected (local) |
-|---|---------|----------|------------------|
-| 1 | alice | | |
-| 2 | bob | | |
+| ID | Persona | Scenario | Expected (local) | Requirements |
+|----|---------|----------|------------------|--------------|
+| AC-1 | alice | | | |
+| AC-2 | bob | | | |
 
 ## Explicitly not testing
 

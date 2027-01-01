@@ -38,17 +38,19 @@ describe("zod 4 validation keeps the previous sentences", () => {
         archive_on_complete: false,
         domain_sync: { mode: "never", anchored_domains: [] },
       },
-      policy: { gates: "soft", task_checks: "strict" },
+      policy: { gates: "soft", task_checks: "strict", trace_checks: "warn" },
       forbidden_data: {
         enabled: true,
         local_file: ".sdd-forbidden-terms.local",
         env_var: "SDD_FORBIDDEN_TERMS",
       },
       personas: { project_dir: "personas" },
+      trace: { allow: [], tag: "req:", languages: {} },
     });
     expect(ConfigSchema.parse({ policy: {} }).policy).toEqual({
       gates: "soft",
       task_checks: "strict",
+      trace_checks: "warn",
     });
     expect(ConfigSchema.parse({ extra: true }).memory_path).toBe("memory");
   });
