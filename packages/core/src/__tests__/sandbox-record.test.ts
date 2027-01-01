@@ -30,6 +30,7 @@ import {
   pruneSandboxes,
   rejectWrite,
   saveChangeMeta,
+  setSandboxStatus,
 } from "../index.js";
 import { listPortHolders, noFreePortMessage } from "../sandbox/lease.js";
 import { __setSandboxOpenPauseForTests } from "../sandbox/record.js";
@@ -194,6 +195,12 @@ async function addChange(root: string, title: string): Promise<string> {
 
 function recordDir(root: string, id: string): string {
   return join(root, ".sdd", "sandboxes", id);
+}
+
+function expectSandboxPort(port: number): void {
+  expect(port).toBeGreaterThanOrEqual(45_000);
+  expect(port).toBeLessThanOrEqual(45_990);
+  expect((port - 45_000) % 10).toBe(0);
 }
 
 async function readRecord(
@@ -425,6 +432,23 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     expect(await pathExists(join(bare, ".sdd", "sandboxes"))).toBe(false);
   });
 
+  it("two concurrent record writes in one process both finish", async () => {
+    const root = await gitRepo();
+    const id = await addChange(root, "Concurrent record writes");
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const writes = await Promise.all(
+      Array.from({ length: 16 }, (_, i) =>
+        setSandboxStatus(root, id, i % 2 === 0 ? "running" : "ready"),
+      ),
+    );
+    expect(writes.every((result) => result === null)).toBe(true);
+    const record = await readRecord(root, id);
+    expect(["running", "ready"]).toContain(record.status);
+    const names = await readdir(recordDir(root, id));
+    expect(names.filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
+  });
+
   it("two concurrent opens never fail with EEXIST", async () => {
     const root = await gitRepo();
     const id = await addChange(root, "Mkdir race");
@@ -562,6 +586,8 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const b = JSON.parse(
       await readFile(join(recordDir(root, secondId), "record.json"), "utf8"),
     ) as typeof a;
+    expectSandboxPort(a.port);
+    expectSandboxPort(b.port);
     expect(a.port).not.toBe(b.port);
     expect(a.portEnd < b.port || b.portEnd < a.port).toBe(true);
     expect(a.buildSlot).not.toBe(b.buildSlot);
@@ -582,7 +608,9 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const third = JSON.parse(
       await readFile(join(recordDir(root, thirdId), "record.json"), "utf8"),
     ) as { port: number };
-    expect(third.port).toBe(a.port);
+    expectSandboxPort(third.port);
+    expect(third.port).not.toBe(b.port);
+    expect(await listenResult(third.port)).toBe("busy");
     expect(await listenResult(b.port)).toBe("busy");
   });
 
@@ -614,12 +642,13 @@ describe("sandbox record", { timeout: 30_000 }, () => {
     const next = JSON.parse(
       await readFile(join(recordDir(root, nextId), "record.json"), "utf8"),
     ) as { port: number };
-    expect(next.port).toBe(crashed.port);
+    expectSandboxPort(next.port);
+    expect(await listenResult(next.port)).toBe("busy");
     const after = JSON.parse(
       await readFile(join(root, ".sdd", "sandboxes", "leases.json"), "utf8"),
     ) as { leases: { id: string; port: number }[] };
-    expect(after.leases.map((row) => row.port)).toEqual([crashed.port]);
     expect(after.leases.map((row) => row.id)).toEqual([nextId]);
+    expect(after.leases.map((row) => row.port)).toEqual([next.port]);
   });
 
   it("leaves no port holder running after close or teardown", async () => {
@@ -675,8 +704,11 @@ describe("sandbox record", { timeout: 30_000 }, () => {
         leases: { id: string; port: number; pid: number }[];
       };
       expect(after.leases.some((row) => row.id === firstId)).toBe(false);
-      expect(after.leases.find((row) => row.id === nextId)?.port).toBe(first.port);
-      expect((await readRecord(root, nextId)).port).toBe(first.port);
+      const nextPort = after.leases.find((row) => row.id === nextId)?.port;
+      expect(nextPort).toBeDefined();
+      expectSandboxPort(nextPort ?? 0);
+      expect((await readRecord(root, nextId)).port).toBe(nextPort);
+      expect(await listenResult(nextPort ?? 0)).toBe("busy");
       expect(isRunning(bystander.pid ?? 0), "the other process is left alone").toBe(true);
     } finally {
       bystander.kill("SIGKILL");

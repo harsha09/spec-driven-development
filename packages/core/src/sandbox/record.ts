@@ -3,9 +3,10 @@
  * and a build slot. Commands run through `sandbox/exec.ts`.
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative } from "pathe";
+import { basename, dirname, isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
 import { loadChangeMeta } from "../change-context.js";
 import { loadConfig } from "../config.js";
@@ -208,6 +209,8 @@ async function readNoFollow(file: string): Promise<string | null> {
 
 const LOCK_WAIT_MS = 30_000;
 const LOCK_POLL_MS = 20;
+const heldSandboxLocks = new Map<string, number>();
+let recordTempSeq = 0;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -215,29 +218,60 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-async function withSandboxLock(
+function nextRecordTempName(): string {
+  recordTempSeq += 1;
+  return `.${RECORD_FILE}.${process.pid}.${recordTempSeq}.${randomBytes(8).toString("hex")}.tmp`;
+}
+
+function repoFromRecordDir(recordDir: string): { repo: string; id: string } | null {
+  const id = basename(recordDir);
+  const sandboxes = dirname(recordDir);
+  if (basename(sandboxes) !== "sandboxes") return null;
+  const sdd = dirname(sandboxes);
+  if (basename(sdd) !== ".sdd") return null;
+  return { repo: dirname(sdd), id };
+}
+
+async function withSandboxLock<T>(
   repo: string,
   id: string,
-  body: () => Promise<SandboxCommandResult>,
-): Promise<SandboxCommandResult> {
-  const sandboxes = await anchor(repo, [".sdd", "sandboxes"], true);
-  if (!sandboxes.ok) return fail("error" in sandboxes ? sandboxes.error : LEAVE);
+  body: () => Promise<T>,
+  failLock: (message: string) => T,
+  create = true,
+): Promise<T> {
+  const sandboxes = await anchor(repo, [".sdd", "sandboxes"], create);
+  if (!sandboxes.ok) {
+    return failLock("error" in sandboxes ? sandboxes.error : LEAVE);
+  }
   const lockPath = join(sandboxes.path, `.lock-${id}`);
+  const held = heldSandboxLocks.get(lockPath) ?? 0;
+  if (held > 0) {
+    heldSandboxLocks.set(lockPath, held + 1);
+    try {
+      return await body();
+    } finally {
+      const next = (heldSandboxLocks.get(lockPath) ?? 1) - 1;
+      if (next <= 0) heldSandboxLocks.delete(lockPath);
+      else heldSandboxLocks.set(lockPath, next);
+    }
+  }
   const started = Date.now();
   let release: (() => Promise<void>) | null = null;
   while (Date.now() - started < LOCK_WAIT_MS) {
     const created = await createLock(lockPath);
-    if (created === "error") return fail(LEAVE);
+    if (created === "error") return failLock(LEAVE);
     if (created === "ok") {
       release = () => releaseLock(lockPath);
       break;
     }
     await delay(LOCK_POLL_MS);
   }
-  if (!release) return fail(`Sandbox ${id} is busy. Try again.\n`);
+  if (!release) return failLock(`Sandbox ${id} is busy. Try again.\n`);
+  heldSandboxLocks.set(lockPath, 1);
   try {
     return await body();
   } finally {
+    heldSandboxLocks.delete(lockPath);
     await release();
   }
 }
@@ -519,6 +553,29 @@ async function readRecord(recordReal: string): Promise<SandboxRecord | null | "b
   }
 }
 
+async function cleanStaleRecordTemps(recordReal: string): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(recordReal);
+  } catch {
+    return;
+  }
+  const pattern = new RegExp(`^\\.${RECORD_FILE}\\.(\\d+)(?:\\.[A-Za-z0-9]+)*\\.tmp$`);
+  for (const name of names) {
+    const match = pattern.exec(name);
+    if (!match?.[1]) continue;
+    const pid = Number(match[1]);
+    if (runPidAlive(pid)) continue;
+    try {
+      await unlink(join(recordReal, name));
+    } catch (err) {
+      if (!isEnoent(err)) {
+        // Another writer may already have replaced the temp file.
+      }
+    }
+  }
+}
+
 async function writeRecord(recordReal: string, record: SandboxRecord): Promise<boolean> {
   const file = join(recordReal, RECORD_FILE);
   try {
@@ -527,18 +584,31 @@ async function writeRecord(recordReal: string, record: SandboxRecord): Promise<b
   } catch (err) {
     if (!isEnoent(err)) throw err;
   }
-  const tmp = join(recordReal, `.${RECORD_FILE}.${process.pid}.tmp`);
-  try {
-    const st = await lstat(tmp);
-    if (st.isSymbolicLink() || st.isFile()) await unlink(tmp);
-    else return false;
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-  }
+  await cleanStaleRecordTemps(recordReal);
   const body = `${JSON.stringify(record, null, 2)}\n`;
-  if (!(await writeNoFollow(tmp, body, true))) return false;
-  await rename(tmp, file);
-  return true;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const tmp = join(recordReal, nextRecordTempName());
+    try {
+      const st = await lstat(tmp);
+      if (st.isSymbolicLink() || !st.isFile()) return false;
+      continue;
+    } catch (err) {
+      if (!isEnoent(err)) throw err;
+    }
+    if (!(await writeNoFollow(tmp, body, true))) continue;
+    try {
+      await rename(tmp, file);
+      return true;
+    } catch (err) {
+      try {
+        await unlink(tmp);
+      } catch {
+        // The temp file may already have been renamed or removed.
+      }
+      if (!isEnoent(err)) throw err;
+    }
+  }
+  return false;
 }
 
 async function withLease(
@@ -691,7 +761,12 @@ export async function openSandbox(
     const base = await resolveBase(repo, meta.branch);
     if ("error" in base) return fail(base.error);
   }
-  return withSandboxLock(repo, changeId, () => openLocked(repo, changeId, meta.branch, profile));
+  return withSandboxLock(
+    repo,
+    changeId,
+    () => openLocked(repo, changeId, meta.branch, profile),
+    fail,
+  );
 }
 
 export async function listSandboxes(projectRoot: string): Promise<SandboxCommandResult> {
@@ -860,24 +935,32 @@ export async function closeSandbox(
     if ("missing" in recordDir) return fail(`Sandbox ${sandboxId} is not open.\n`);
     return fail(recordDir.error);
   }
-  return withSandboxLock(repo, sandboxId, async () => {
-    const again = await anchor(repo, [".sdd", "sandboxes", sandboxId], false);
-    if (!again.ok) {
-      if ("missing" in again) return fail(`Sandbox ${sandboxId} is not open.\n`);
-      return fail(again.error);
-    }
-    const edits = await hasLocalEdits(repo, again.path);
-    if (edits === true && options?.force !== true) {
-      return fail(`Sandbox ${sandboxId} has uncommitted changes. Pass --force to discard them.\n`);
-    }
-    await stopRecordedRun(again.path);
-    const removed = await removeRecord(repo, again.path, options?.force === true);
-    if (removed) return fail(removed);
-    const released = await releaseLease(repo, sandboxId);
-    if (released) return fail(released);
-    if (edits === true) return ok(`Sandbox ${sandboxId} is closed. Local edits were discarded.\n`);
-    return ok(`Sandbox ${sandboxId} is closed.\n`);
-  });
+  return withSandboxLock(
+    repo,
+    sandboxId,
+    async () => {
+      const again = await anchor(repo, [".sdd", "sandboxes", sandboxId], false);
+      if (!again.ok) {
+        if ("missing" in again) return fail(`Sandbox ${sandboxId} is not open.\n`);
+        return fail(again.error);
+      }
+      const edits = await hasLocalEdits(repo, again.path);
+      if (edits === true && options?.force !== true) {
+        return fail(
+          `Sandbox ${sandboxId} has uncommitted changes. Pass --force to discard them.\n`,
+        );
+      }
+      await stopRecordedRun(again.path);
+      const removed = await removeRecord(repo, again.path, options?.force === true);
+      if (removed) return fail(removed);
+      const released = await releaseLease(repo, sandboxId);
+      if (released) return fail(released);
+      if (edits === true)
+        return ok(`Sandbox ${sandboxId} is closed. Local edits were discarded.\n`);
+      return ok(`Sandbox ${sandboxId} is closed.\n`);
+    },
+    fail,
+  );
 }
 
 export interface ReadySandbox {
@@ -962,19 +1045,38 @@ function runPidAlive(pid: number): boolean {
   }
 }
 
+async function recoverStaleSandboxRunUnlocked(
+  recordDir: string,
+  record: SandboxRecord,
+): Promise<SandboxRecord> {
+  const current = (await readRecord(recordDir)) ?? record;
+  if (current === "bad" || current.status !== "running") {
+    return current === "bad" ? record : current;
+  }
+  const raw = await readNoFollow(join(recordDir, RUN_PID));
+  const pid = raw ? Number(raw.trim()) : Number.NaN;
+  if (runPidAlive(pid)) return current;
+  await clearSandboxRunPid(recordDir);
+  const next = { ...current, status: "ready" as const };
+  if (!(await writeRecord(recordDir, next))) return current;
+  return next;
+}
+
 /** A `running` record whose command pid is gone is stale. Reset it to `ready`. */
 export async function recoverStaleSandboxRun(
   recordDir: string,
   record: SandboxRecord,
 ): Promise<SandboxRecord> {
   if (record.status !== "running") return record;
-  const raw = await readNoFollow(join(recordDir, RUN_PID));
-  const pid = raw ? Number(raw.trim()) : Number.NaN;
-  if (runPidAlive(pid)) return record;
-  await clearSandboxRunPid(recordDir);
-  const next = { ...record, status: "ready" as const };
-  if (!(await writeRecord(recordDir, next))) return record;
-  return next;
+  const placed = repoFromRecordDir(recordDir);
+  if (!placed) return recoverStaleSandboxRunUnlocked(recordDir, record);
+  return withSandboxLock(
+    placed.repo,
+    placed.id,
+    () => recoverStaleSandboxRunUnlocked(recordDir, record),
+    () => record,
+    false,
+  );
 }
 
 export async function setSandboxStatus(
@@ -982,12 +1084,23 @@ export async function setSandboxStatus(
   changeId: string,
   status: SandboxStatus,
 ): Promise<string | null> {
-  const loaded = await loadReadySandbox(projectRoot, changeId);
-  if ("error" in loaded) return loaded.error;
-  if ("missing" in loaded) return `Sandbox ${changeId} is not open.\n`;
-  const next = { ...loaded.record, status };
-  if (!(await writeRecord(loaded.recordDir, next))) return LEAVE;
-  return null;
+  const idError = sandboxIdError(changeId);
+  if (idError) return idError;
+  const repo = await realpath(projectRoot);
+  return withSandboxLock(
+    repo,
+    changeId,
+    async () => {
+      const loaded = await loadReadySandbox(projectRoot, changeId);
+      if ("error" in loaded) return loaded.error;
+      if ("missing" in loaded) return `Sandbox ${changeId} is not open.\n`;
+      const next = { ...loaded.record, status };
+      if (!(await writeRecord(loaded.recordDir, next))) return LEAVE;
+      return null;
+    },
+    (message) => message,
+    false,
+  );
 }
 
 export async function sandboxHeadSha(worktree: string): Promise<string | null> {
