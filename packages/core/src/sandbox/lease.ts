@@ -4,6 +4,7 @@
  * run a command in the worktree.
  */
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "pathe";
@@ -25,6 +26,12 @@ const LOCK_POLL_MS = 20;
 const LEAVE = "A sandbox path cannot leave the repository.\n";
 const TABLE_FILE = "leases.json";
 const LOCK_FILE = ".lock-leases";
+let tableTempSeq = 0;
+
+function nextTableTempName(): string {
+  tableTempSeq += 1;
+  return `.${TABLE_FILE}.${process.pid}.${tableTempSeq}.${randomBytes(8).toString("hex")}.tmp`;
+}
 const BUILD_DIR = "build";
 const PS_DEADLINE_MS = 5_000;
 const BUSY_NAMED_MAX = 20;
@@ -360,28 +367,46 @@ async function writeTable(dir: string, leases: LeaseRow[]): Promise<string | nul
   } catch (err) {
     if (!isEnoent(err)) throw err;
   }
-  const tmp = join(dir, `.${TABLE_FILE}.${process.pid}.tmp`);
-  try {
-    const st = await lstat(tmp);
-    if (st.isSymbolicLink() || st.isFile()) await unlink(tmp);
-    else return LEAVE;
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-  }
   const body = `${JSON.stringify({ leases }, null, 2)}\n`;
-  const fh = await open(
-    tmp,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o644,
-  );
-  try {
-    await fh.writeFile(body, "utf8");
-    await fh.sync();
-  } finally {
-    await fh.close();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const tmp = join(dir, nextTableTempName());
+    try {
+      const st = await lstat(tmp);
+      if (st.isSymbolicLink() || !st.isFile()) return LEAVE;
+      continue;
+    } catch (err) {
+      if (!isEnoent(err)) throw err;
+    }
+    let fh: Awaited<ReturnType<typeof open>>;
+    try {
+      fh = await open(
+        tmp,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        0o644,
+      );
+    } catch (err) {
+      if (errnoCode(err) === "EEXIST") continue;
+      throw err;
+    }
+    try {
+      await fh.writeFile(body, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    try {
+      await rename(tmp, file);
+      return null;
+    } catch (err) {
+      try {
+        await unlink(tmp);
+      } catch {
+        // The temp file may already have been renamed or removed.
+      }
+      if (!isEnoent(err)) throw err;
+    }
   }
-  await rename(tmp, file);
-  return null;
+  return LEAVE;
 }
 
 async function cleanStaleTemps(dir: string): Promise<void> {
@@ -391,7 +416,7 @@ async function cleanStaleTemps(dir: string): Promise<void> {
   } catch {
     return;
   }
-  const pattern = new RegExp(`^\\.${TABLE_FILE}\\.(\\d+)\\.tmp$`);
+  const pattern = new RegExp(`^\\.${TABLE_FILE}\\.(\\d+)(?:\\.[A-Za-z0-9]+)*\\.tmp$`);
   for (const name of names) {
     const match = pattern.exec(name);
     if (!match?.[1]) continue;
