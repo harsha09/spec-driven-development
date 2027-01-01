@@ -12,7 +12,7 @@
  */
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +22,9 @@ const PACKAGE_JSONS = [
   "packages/core/package.json",
   "packages/cli/package.json",
 ];
+
+/** Files whose released CLI version strings must match package.json. */
+export const RELEASE_DOC_FILES = ["README.md", "docs/tutorials/first-change.md"];
 
 function sh(cmd, opts = {}) {
   return execSync(cmd, {
@@ -95,6 +98,36 @@ function detectBump(messages) {
   return bump;
 }
 
+/**
+ * Rewrite only the exact released-CLI markers the version test checks.
+ * Other version mentions stay unchanged.
+ */
+export function rewriteReleasedCliVersion(text, fromVersion, toVersion) {
+  return text
+    .replaceAll(`CLI **${fromVersion}**`, `CLI **${toVersion}**`)
+    .replaceAll(
+      `@structured-vibe-coding/cli@${fromVersion}`,
+      `@structured-vibe-coding/cli@${toVersion}`,
+    );
+}
+
+export function rewriteReleasedCliDocs(projectRoot, fromVersion, toVersion) {
+  for (const rel of RELEASE_DOC_FILES) {
+    const path = join(projectRoot, rel);
+    const before = readFileSync(path, "utf8");
+    const after = rewriteReleasedCliVersion(before, fromVersion, toVersion);
+    if (!after.includes(`CLI **${toVersion}**`)) {
+      throw new Error(`${rel} is missing CLI **${toVersion}** after the version rewrite`);
+    }
+    if (!after.includes(`@structured-vibe-coding/cli@${toVersion}`)) {
+      throw new Error(
+        `${rel} is missing @structured-vibe-coding/cli@${toVersion} after the version rewrite`,
+      );
+    }
+    if (after !== before) writeFileSync(path, after, "utf8");
+  }
+}
+
 function main() {
   const args = process.argv.slice(2);
   let bumpType;
@@ -134,6 +167,11 @@ function main() {
     console.log(`  updated ${rel}`);
   }
 
+  rewriteReleasedCliDocs(root, current, next);
+  for (const rel of RELEASE_DOC_FILES) {
+    console.log(`  updated ${rel}`);
+  }
+
   // Keep workspace dependency as workspace:* (pnpm rewrites on publish)
   if (process.env.GITHUB_OUTPUT) {
     writeFileSync(process.env.GITHUB_OUTPUT, `version=${next}\nbump=${bumpType || "set"}\n`, {
@@ -144,4 +182,6 @@ function main() {
   console.log(next);
 }
 
-main();
+const invokedDirectly =
+  Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) main();
