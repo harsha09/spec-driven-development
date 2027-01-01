@@ -156,7 +156,10 @@ export async function canLeaveStage(
     }
   }
 
-  if (projectRoot && stage.verify) {
+  // Empty verify.commands stay NOT RUN. A sandbox log is required only when
+  // the stage actually names commands that verify can run and record.
+  const verifyCommands = stage.verify?.commands ?? [];
+  if (projectRoot && verifyCommands.length > 0) {
     const sandbox = await loadReadySandbox(projectRoot, ctx.id);
     if (!("error" in sandbox) && !("missing" in sandbox)) {
       const matched = await sandboxLogMatchesHead(projectRoot, ctx.id);
