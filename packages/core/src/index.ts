@@ -163,4 +163,9 @@ export {
   syncOpenQuestionsOntoSpec,
   upsertOpenQuestionsMarkdown,
 } from "./open-questions.js";
-export type { ClarifyLandingState, OpenQuestion, OpenQuestionStatus } from "./open-questions.js";
+export type {
+  ClarifyLandingState,
+  LoadedOpenQuestions,
+  OpenQuestion,
+  OpenQuestionStatus,
+} from "./open-questions.js";

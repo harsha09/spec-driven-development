@@ -283,13 +283,13 @@ function rowFromUnknown(item: unknown, index: number): OpenQuestion | null {
   return finishQuestion(raw, index);
 }
 
-export function parseOpenQuestionsYaml(text: string): OpenQuestion[] {
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(text);
-  } catch {
-    return [];
-  }
+function yamlParseDetail(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  const first = message.split(/\r?\n/, 1)[0]?.trim();
+  return first || "parse failed";
+}
+
+function questionsFromParsedYaml(parsed: unknown): OpenQuestion[] {
   const list = Array.isArray(parsed)
     ? parsed
     : parsed &&
@@ -303,6 +303,29 @@ export function parseOpenQuestionsYaml(text: string): OpenQuestion[] {
     if (row) questions.push(row);
   }
   return questions;
+}
+
+export function parseOpenQuestionsYaml(text: string): OpenQuestion[] {
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(text);
+  } catch {
+    return [];
+  }
+  return questionsFromParsedYaml(parsed);
+}
+
+function parseOpenQuestionsYamlStrict(
+  text: string,
+): { questions: OpenQuestion[]; error: null } | { questions: []; error: string } {
+  try {
+    return { questions: questionsFromParsedYaml(parseYaml(text)), error: null };
+  } catch (err) {
+    return {
+      questions: [],
+      error: `open-questions.yaml is not valid YAML: ${yamlParseDetail(err)}`,
+    };
+  }
 }
 
 export function renderOpenQuestionsMarkdown(questions: OpenQuestion[]): string {
@@ -378,19 +401,23 @@ function mergeQuestions(primary: OpenQuestion[], overlay: OpenQuestion[]): OpenQ
   return [...byId.values()];
 }
 
-export async function loadOpenQuestions(changeDir: string): Promise<OpenQuestion[]> {
+export interface LoadedOpenQuestions {
+  questions: OpenQuestion[];
+  parseError: string | null;
+}
+
+export async function loadOpenQuestions(changeDir: string): Promise<LoadedOpenQuestions> {
   let fromSpec: OpenQuestion[] = [];
   const spec = await findSpecPath(changeDir);
   if (spec) fromSpec = parseOpenQuestionsMarkdown(await readText(spec));
   const yamlPath = join(changeDir, OPEN_QUESTIONS_FILE);
-  if (!(await pathExists(yamlPath))) return fromSpec;
-  try {
-    const fromYaml = parseOpenQuestionsYaml(await readText(yamlPath));
-    // Hand edits in the spec win over the yaml copy of the same id.
-    return mergeQuestions(fromYaml, fromSpec);
-  } catch {
-    return fromSpec;
+  if (!(await pathExists(yamlPath))) return { questions: fromSpec, parseError: null };
+  const parsed = parseOpenQuestionsYamlStrict(await readText(yamlPath));
+  if (parsed.error) {
+    return { questions: fromSpec, parseError: parsed.error };
   }
+  // Hand edits in the spec win over the yaml copy of the same id.
+  return { questions: mergeQuestions(parsed.questions, fromSpec), parseError: null };
 }
 
 export function isBlockingQuestion(item: OpenQuestion): boolean {
@@ -470,11 +497,15 @@ export async function planningEntryErrors(ctx: ChangeContext): Promise<string[]>
     isBetweenSpecAndPlan(ctx) ||
     (!workflowHasPlanStage(ctx) && isSpecStage(stage));
   if (!atEntry) return [];
-  return blockingQuestionErrors(await loadOpenQuestions(ctx.path));
+  const loaded = await loadOpenQuestions(ctx.path);
+  if (loaded.parseError) return [loaded.parseError];
+  return blockingQuestionErrors(loaded.questions);
 }
 
 export async function formatOpenQuestionStatusLines(changeDir: string): Promise<string[]> {
-  const questions = await loadOpenQuestions(changeDir);
+  const loaded = await loadOpenQuestions(changeDir);
+  if (loaded.parseError) return ["", loaded.parseError];
+  const questions = loaded.questions;
   if (!questions.length) return [];
   const lines = ["", "Open questions:"];
   for (const item of questions) {
@@ -496,7 +527,9 @@ export async function runOpenQuestionsCheck(
   changeDir: string | undefined,
 ): Promise<RoleCommandResult> {
   if (!changeDir) return ok("Open questions: no active change.");
-  const questions = await loadOpenQuestions(changeDir);
+  const loaded = await loadOpenQuestions(changeDir);
+  if (loaded.parseError) return fail(loaded.parseError);
+  const questions = loaded.questions;
   if (!questions.length) return ok("Open questions: none listed.");
   const lines = ["Open questions:"];
   for (const item of questions) {
@@ -560,7 +593,9 @@ export async function landClarifyAnswersInSpec(
     const next = upsertOpenQuestionsMarkdown(current, incoming);
     if (next !== current) await writeText(spec, next.endsWith("\n") ? next : `${next}\n`);
   }
-  const merged = await loadOpenQuestions(changeDir);
+  const loaded = await loadOpenQuestions(changeDir);
+  if (loaded.parseError) return;
+  const merged = loaded.questions;
   await writeYaml(join(changeDir, OPEN_QUESTIONS_FILE), {
     questions: merged.map((item) => ({
       id: item.id,

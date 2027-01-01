@@ -43,7 +43,7 @@ Edit the block in the spec, or keep the same fields in `open-questions.yaml` in 
   status: open
 ```
 
-A spec with no `Open questions` section still works. `sdd check` lists the entries. `sdd status` shows deferred questions and their reasons. Leaving the spec, and moving into the plan, stops while any question is `open` or `needs-owner-call`, or while a deferred question has no reason. The stop names the question and its owner. Answers from the clarify step are written onto this same list.
+A spec with no `Open questions` section still works. `sdd check` lists the entries. `sdd status` shows deferred questions and their reasons. Leaving the spec, and moving into the plan, stops while any question is `open` or `needs-owner-call`, or while a deferred question has no reason. The stop names the question and its owner. If `open-questions.yaml` is present and is not valid YAML, `sdd check` and the planning gate fail with that parse error. Answers from the clarify step are written onto this same list.
 
 ## Layout
 

@@ -226,7 +226,29 @@ describe("planning gate", () => {
     expect(body).toContain("Which rows are in scope?");
     expect(body).toContain("status: answered");
     const loaded = await loadOpenQuestions(ctx.path);
-    expect(loaded[0]?.status).toBe("answered");
+    expect(loaded.parseError).toBeNull();
+    expect(loaded.questions[0]?.status).toBe("answered");
+  });
+
+  it("fails check and planning when open-questions.yaml is not valid YAML", async () => {
+    const { root, config, ctx } = await featureProject();
+    await writeFile(join(ctx.path, "feature.md"), FILLED_FEATURE, "utf8");
+    await writeFile(
+      join(ctx.path, "open-questions.yaml"),
+      '- id: Q2\n  question: "Archived?\n  owner: planner\n  status: open\n',
+      "utf8",
+    );
+    const loaded = await loadOpenQuestions(ctx.path);
+    expect(loaded.parseError).toMatch(/^open-questions\.yaml is not valid YAML:/);
+    const listed = await runOpenQuestionsCheck(ctx.path);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.stdout).toContain("open-questions.yaml is not valid YAML:");
+    const gate = await canLeaveStage(await buildContext(root, config, ctx.id), config, root);
+    expect(gate.ok).toBe(false);
+    expect(gate.errors.join("\n")).toContain("open-questions.yaml is not valid YAML:");
+    await expect(advanceStage(root, config, ctx.id)).rejects.toThrow(
+      /open-questions\.yaml is not valid YAML/,
+    );
   });
 
   it("blocks the plan workflow while a spec question is open", async () => {

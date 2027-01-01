@@ -95,4 +95,38 @@ Users need CSV export of the current report for offline analysis. Scope is the f
     expect(status.stdout).toContain("Q1 deferred");
     expect(status.stdout).toContain("Archived rows stay out of this change.");
   });
+
+  it("fails check and next when open-questions.yaml is not valid YAML", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sdd-oq-cli-"));
+    temps.push(root);
+    expect(runSdd(root, ["init", "--here", "--no-agent"]).status).toBe(0);
+    expect(
+      runSdd(root, ["new", "Export report rows", "-w", "feature", "-y", "--no-agent"]).status,
+    ).toBe(0);
+    const id = (await readdir(join(root, "changes"))).find((name) => !name.startsWith("."))!;
+    const spec = join(root, "changes", id, "feature.md");
+    await writeFile(
+      spec,
+      `# Feature
+
+Users need CSV export of the current report for offline analysis. Scope is the filtered result set. Success: the download finishes.
+`,
+      "utf8",
+    );
+    await writeFile(
+      join(root, "changes", id, "open-questions.yaml"),
+      '- id: Q2\n  question: "Archived?\n  owner: planner\n  status: open\n',
+      "utf8",
+    );
+
+    const checked = runSdd(root, ["check"]);
+    expect(checked.status).toBe(1);
+    expect(checked.stdout).toContain("open-questions.yaml is not valid YAML:");
+    expect(checked.stdout).not.toContain("Open questions: none listed.");
+
+    const blocked = runSdd(root, ["next", "--no-agent"]);
+    expect(blocked.status).not.toBe(0);
+    expect(blocked.stdout).toContain("open-questions.yaml is not valid YAML:");
+    expect(blocked.stdout).not.toMatch(/intent → design|intent → clarify/);
+  });
 });
