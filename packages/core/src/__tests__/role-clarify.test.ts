@@ -29,6 +29,7 @@ const FEATURE = [
   "Users & value",
   "Scope",
   "Non-goals",
+  "Requirements",
   "Success criteria",
   "Risks / open questions",
 ];

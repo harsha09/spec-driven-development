@@ -33,6 +33,7 @@ const FEATURE = [
   "Users & value",
   "Scope",
   "Non-goals",
+  "Requirements",
   "Success criteria",
   "Risks / open questions",
 ];
@@ -293,7 +294,7 @@ describe("runGuide", () => {
       expect(fake.prompts).toHaveLength(2);
       expect(fake.prompts[0]).not.toContain("# Repair");
       expect(fake.prompts[1]).toContain("# Repair");
-      expect(fake.prompts[1]).toContain("parts.6.heading: must be one of the headings in Headings");
+      expect(fake.prompts[1]).toContain("parts.7.heading: must be one of the headings in Headings");
       expect(fake.prompts[1]).toContain("Overview");
       expect(result.stdout).not.toContain("A draft is not valid.");
       expect(await readFile(file, "utf8")).toContain(DRAFT);
