@@ -1,5 +1,6 @@
 import { formatBackportStatusLines } from "./backport.js";
 import type { ChangeContext } from "./change-context.js";
+import { formatOpenQuestionStatusLines } from "./open-questions.js";
 import { changesPathRel, guidancePaths } from "./paths.js";
 import type { Config } from "./schemas.js";
 import { type SearchRuntime, buildRetrievedInner } from "./search/index.js";
@@ -49,6 +50,12 @@ export function formatStatus(ctx: ChangeContext): string {
   }
   lines.push(...formatBackportStatusLines(ctx.meta));
   return lines.join("\n");
+}
+
+/** Status text plus open and deferred questions from the spec. */
+export async function formatChangeStatus(ctx: ChangeContext): Promise<string> {
+  const extra = await formatOpenQuestionStatusLines(ctx.path);
+  return extra.length ? `${formatStatus(ctx)}\n${extra.join("\n")}` : formatStatus(ctx);
 }
 
 export async function buildAgentPrompt(

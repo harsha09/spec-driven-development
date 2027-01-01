@@ -33,6 +33,8 @@ Optional stages before or after the required steps write `clarify-*.md` or `brai
 
 When `sdd next` blocks on an empty template, the error names the **stage id** and **file** you must edit, with hints that match that file (not the hotfix wording).
 
+Keep unresolved items in the spec under `## Open questions`, with an id, owner, and status. `sdd next` will not move from the spec into the plan while a question is `open` or `needs-owner-call`. A question deferred with a reason shows in `sdd status`. Specs that omit the section still advance. See [Open questions](../concepts/change-packs#open-questions).
+
 ---
 
 ## 1. One-time setup

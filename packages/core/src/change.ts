@@ -18,6 +18,7 @@ import {
   writeYaml,
 } from "./fs.js";
 import { startPhase, transitionPhase } from "./metrics.js";
+import { planningEntryErrors } from "./open-questions.js";
 import {
   archiveDir,
   changeMetaPath,
@@ -70,7 +71,7 @@ export {
   incompletePriorStageErrors,
   isHumanHardGate,
 } from "./stage-gates.js";
-export { formatStatus, buildAgentPrompt } from "./agent-handoff.js";
+export { formatStatus, formatChangeStatus, buildAgentPrompt } from "./agent-handoff.js";
 export {
   incompleteArtifactReason,
   isSubstantiveArtifactContent,
@@ -412,6 +413,10 @@ export async function skipStage(
   ctx.meta.skipped = [...(ctx.meta.skipped ?? []), { stage: stageId, reason, at: nowIso() }];
 
   if (ctx.meta.stage === stageId) {
+    const blocked = await planningEntryErrors(ctx);
+    if (blocked.length) {
+      throw new Error(blocked.join("\n"));
+    }
     const next = nextStageId(ctx.workflow, ctx.meta);
     if (next) {
       const at = nowIso();
@@ -483,6 +488,10 @@ export async function skipOptionalStages(
 
   const fromStage = ctx.meta.stage;
   if (isStageSkipped(ctx.meta, fromStage)) {
+    const blocked = await planningEntryErrors(ctx);
+    if (blocked.length) {
+      throw new Error(blocked.join("\n"));
+    }
     const next = nextStageId(ctx.workflow, ctx.meta);
     if (next) {
       const transitionAt = nowIso();
