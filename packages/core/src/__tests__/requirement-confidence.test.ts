@@ -116,6 +116,80 @@ describe("parseRequirementsMarkdown", () => {
     expect(withoutColumn[0]?.confidence).toBeNull();
   });
 
+  it("leaves prose confidence wording unset and still reads a trailing level", () => {
+    const prose = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- The model must report confidence: a score between zero and one.
+`);
+    expect(prose).toHaveLength(1);
+    expect(prose[0]?.confidence).toBeNull();
+    expect(prose[0]?.invalidConfidence).toBe("");
+    expect(prose[0]?.text).toContain("confidence: a score between zero and one.");
+
+    const trailing = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- Export the filtered report as CSV confidence: HIGH
+`);
+    expect(trailing[0]?.confidence).toBe("high");
+    expect(trailing[0]?.text).toBe("Export the filtered report as CSV");
+  });
+
+  it("attaches a nested confidence bullet and keeps colliding generated ids", () => {
+    const nested = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- Export the filtered report as CSV.
+  - confidence: low
+  - follow-up: Confirm archived rows with the planner.
+`);
+    expect(nested).toHaveLength(1);
+    expect(nested[0]).toMatchObject({
+      text: "Export the filtered report as CSV.",
+      confidence: "low",
+      followUp: "Confirm archived rows with the planner.",
+    });
+
+    const collided = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- id: R2
+  text: Keep the current sort order.
+- Include a checksum on the download.
+- id: R2
+  text: Retry a failed download once.
+`);
+    expect(collided.map((item) => item.text)).toEqual([
+      "Keep the current sort order.",
+      "Include a checksum on the download.",
+      "Retry a failed download once.",
+    ]);
+    expect(new Set(collided.map((item) => item.id)).size).toBe(3);
+    expect(collided[0]?.id).toBe("R2");
+    expect(collided[1]?.id).toBe("R1");
+  });
+
+  it("reads an empty confidence field as unset and accepts mixed-case levels", () => {
+    const items = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence:
+- id: R2
+  text: Keep the current sort order.
+  confidence: Medium
+`);
+    expect(items[0]?.confidence).toBeNull();
+    expect(items[1]?.confidence).toBe("medium");
+  });
+
   it("skips template requirement stubs", () => {
     const items = parseRequirementsMarkdown(`# Feature
 
@@ -218,6 +292,23 @@ describe("requirement confidence check and status", () => {
     expect(listed.stdout).not.toContain("has no linked open question or follow-up");
   });
 
+  it("does not fail check when requirement prose mentions confidence", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- The model must report confidence: a score between zero and one.
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("unset");
+    expect(listed.stdout).not.toContain("has confidence");
+  });
+
   it("fails check when confidence is not high, medium, or low", async () => {
     const { ctx } = await featureProject();
     await writeFile(
@@ -234,6 +325,24 @@ describe("requirement confidence check and status", () => {
     const listed = await runRequirementConfidenceCheck(ctx.path);
     expect(listed.exitCode).toBe(1);
     expect(listed.stdout).toContain('Requirement R1 has confidence "maybe"');
+  });
+
+  it("fails check when a confidence field value contains a pipe", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence: maybe | low
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.stdout).toContain('Requirement R1 has confidence "maybe | low"');
   });
 
   it("warns on leave only when the gate asks for low-confidence attention", async () => {

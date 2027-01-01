@@ -110,6 +110,16 @@ function isPlaceholderText(text: string): boolean {
   return false;
 }
 
+function leadingIndent(line: string): number {
+  let n = 0;
+  for (const ch of line) {
+    if (ch === " ") n += 1;
+    else if (ch === "\t") n += 2;
+    else break;
+  }
+  return n;
+}
+
 function bulletRest(line: string): string | null {
   const trimmed = line.trim();
   if (trimmed.length < 2) return null;
@@ -118,6 +128,12 @@ function bulletRest(line: string): string | null {
   const next = trimmed[1];
   if (next !== " " && next !== "\t") return null;
   return trimmed.slice(2).trim();
+}
+
+/** Markdown table rows start or end with `|`. A field value may still contain a pipe. */
+function isMarkdownTableLine(trimmed: string): boolean {
+  if (!trimmed.includes("|")) return false;
+  return trimmed.startsWith("|") || trimmed.endsWith("|");
 }
 
 function parseFieldLine(line: string): { key: string; value: string } | null {
@@ -168,33 +184,91 @@ function applyField(item: SpecRequirement, key: string, value: string): void {
   else if (key === "follow-up" || key === "followup" || key === "follow_up") item.followUp = value;
 }
 
-function finishRequirement(item: SpecRequirement, index: number): SpecRequirement | null {
+function finishRequirement(item: SpecRequirement): SpecRequirement | null {
   const text = item.text.trim();
   const id = item.id.trim();
-  if (!id && isPlaceholderText(text)) return null;
+  if (!id && isPlaceholderText(text) && !item.confidence && !item.invalidConfidence) return null;
   if (id && isPlaceholderText(text) && !item.confidence && !item.invalidConfidence) return null;
   return {
     ...item,
-    id: id || `R${index + 1}`,
+    id,
     text,
   };
 }
 
-/** Pull `confidence: high` off a free-text requirement line. */
+function isDelimiterBefore(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "," || ch === "(" || ch === ";" || ch === "[";
+}
+
+function stripTrailingCloser(value: string): string {
+  let rest = value.trim();
+  while (
+    rest.endsWith(")") ||
+    rest.endsWith("]") ||
+    rest.endsWith(".") ||
+    rest.endsWith(",") ||
+    rest.endsWith(";")
+  ) {
+    rest = rest.slice(0, -1).trim();
+  }
+  return rest;
+}
+
+/**
+ * Treat a trailing `confidence: high|medium|low` as metadata.
+ * Prose such as `confidence: a score between zero and one` stays in the text.
+ */
 function takeInlineConfidence(text: string): { text: string; confidence: string } {
-  const lower = text.toLowerCase();
+  const trimmed = text.trim();
+  const lower = trimmed.toLowerCase();
   const marker = "confidence:";
-  const at = lower.indexOf(marker);
-  if (at < 0) return { text: text.trim(), confidence: "" };
-  const before = text
-    .slice(0, at)
-    .trim()
-    .replace(/[,(]\s*$/, "")
-    .trim();
-  let rest = text.slice(at + marker.length).trim();
-  const cut = rest.search(/[,(]/);
-  if (cut >= 0) rest = rest.slice(0, cut).trim();
-  return { text: before, confidence: rest };
+  const at = lower.lastIndexOf(marker);
+  if (at < 0) return { text: trimmed, confidence: "" };
+  if (at > 0 && !isDelimiterBefore(trimmed[at - 1] ?? "")) {
+    return { text: trimmed, confidence: "" };
+  }
+  const level = stripTrailingCloser(trimmed.slice(at + marker.length)).toLowerCase();
+  if (!isConfidenceLevel(level)) return { text: trimmed, confidence: "" };
+  let before = trimmed.slice(0, at).trim();
+  if (
+    before.endsWith(",") ||
+    before.endsWith("(") ||
+    before.endsWith(";") ||
+    before.endsWith("[")
+  ) {
+    before = before.slice(0, -1).trim();
+  }
+  return { text: before, confidence: level };
+}
+
+function nextGeneratedId(used: Set<string>): string {
+  let n = 1;
+  while (used.has(`r${n}`)) n += 1;
+  return `R${n}`;
+}
+
+function uniqueRequirementId(preferred: string, used: Set<string>): string {
+  const trimmed = preferred.trim();
+  if (trimmed && !used.has(trimmed.toLowerCase())) return trimmed;
+  if (trimmed) {
+    let n = 2;
+    let candidate = `${trimmed}-${n}`;
+    while (used.has(candidate.toLowerCase())) {
+      n += 1;
+      candidate = `${trimmed}-${n}`;
+    }
+    return candidate;
+  }
+  return nextGeneratedId(used);
+}
+
+function assignUniqueIds(items: SpecRequirement[]): SpecRequirement[] {
+  const used = new Set<string>();
+  return items.map((item) => {
+    const id = uniqueRequirementId(item.id, used);
+    used.add(id.toLowerCase());
+    return { ...item, id };
+  });
 }
 
 function looksLikeRequirementId(token: string): boolean {
@@ -269,11 +343,11 @@ function parseRequirementTables(markdown: string): SpecRequirement[] {
       if (questionAt >= 0) item.question = (row[questionAt] ?? "").trim();
       if (decisionAt >= 0) item.decision = (row[decisionAt] ?? "").trim();
       if (followAt >= 0) item.followUp = (row[followAt] ?? "").trim();
-      const done = finishRequirement(item, out.length);
+      const done = finishRequirement(item);
       if (done) out.push(done);
     }
   }
-  return out;
+  return assignUniqueIds(out);
 }
 
 function sectionBodies(markdown: string): string[] {
@@ -297,44 +371,57 @@ function sectionBodies(markdown: string): string[] {
   return bodies;
 }
 
+function applyBullet(current: SpecRequirement, rest: string): void {
+  const field = parseFieldLine(rest);
+  if (field) {
+    applyField(current, field.key, field.value);
+    return;
+  }
+  const split = splitIdAndText(rest);
+  if (split.id) current.id = split.id;
+  const inline = takeInlineConfidence(split.text);
+  if (!current.text) current.text = inline.text;
+  else if (inline.text) current.text = `${current.text} ${inline.text}`.trim();
+  if (inline.confidence) applyConfidence(current, inline.confidence);
+}
+
 function parseRequirementList(body: string): SpecRequirement[] {
   const trimmed = body.trim();
   if (!trimmed || isEmptySection(trimmed)) return [];
   const items: SpecRequirement[] = [];
   let current: SpecRequirement | null = null;
+  let currentIndent = 0;
   const flush = () => {
     if (!current) return;
-    const done = finishRequirement(current, items.length);
+    const done = finishRequirement(current);
     if (done) items.push(done);
     current = null;
   };
 
   for (const rawLine of body.split(/\r?\n/)) {
     const line = rawLine.replace(/\t/g, "  ");
+    const indent = leadingIndent(line);
     const trimmedLine = line.trim();
     if (!trimmedLine || isEmptySection(trimmedLine)) continue;
-    if (trimmedLine.includes("|")) continue;
+    if (isMarkdownTableLine(trimmedLine)) continue;
     const rest = bulletRest(trimmedLine);
     if (rest != null) {
+      const nested = current != null && indent > currentIndent ? parseFieldLine(rest) : null;
+      if (nested && current) {
+        applyField(current, nested.key, nested.value);
+        continue;
+      }
       flush();
       current = blankRequirement();
-      const field = parseFieldLine(rest);
-      if (field) {
-        applyField(current, field.key, field.value);
-      } else {
-        const split = splitIdAndText(rest);
-        current.id = split.id;
-        const inline = takeInlineConfidence(split.text);
-        current.text = inline.text;
-        if (inline.confidence) applyConfidence(current, inline.confidence);
-      }
+      currentIndent = indent;
+      applyBullet(current, rest);
       continue;
     }
     const field = parseFieldLine(trimmedLine);
     if (field && current) applyField(current, field.key, field.value);
   }
   flush();
-  return items;
+  return assignUniqueIds(items);
 }
 
 function mergeRequirements(
@@ -343,10 +430,22 @@ function mergeRequirements(
 ): SpecRequirement[] {
   const byId = new Map<string, SpecRequirement>();
   const order: string[] = [];
-  for (const item of [...primary, ...overlay]) {
+  for (const item of primary) {
     const key = item.id.toLowerCase();
     if (!byId.has(key)) order.push(key);
     byId.set(key, item);
+  }
+  const used = new Set(order);
+  for (const item of overlay) {
+    const key = item.id.toLowerCase();
+    if (byId.has(key)) {
+      byId.set(key, item);
+      continue;
+    }
+    const id = uniqueRequirementId(item.id, used);
+    used.add(id.toLowerCase());
+    order.push(id.toLowerCase());
+    byId.set(id.toLowerCase(), { ...item, id });
   }
   return order.map((key) => byId.get(key)!);
 }

@@ -91,5 +91,21 @@ Users need CSV export of the current report for offline analysis. Scope is the f
     expect(checked.stdout).toContain(
       "warning: requirement R2 is low confidence and has no linked open question or follow-up.",
     );
+
+    await writeFile(
+      spec,
+      `# Feature
+
+Users need CSV export of the current report for offline analysis. Scope is the filtered result set. Success: the download finishes.
+
+## Requirements
+
+- The model must report confidence: a score between zero and one.
+`,
+      "utf8",
+    );
+    const prose = runSdd(root, ["check"]);
+    expect(prose.status).toBe(0);
+    expect(prose.stdout).not.toContain("has confidence");
   });
 });
