@@ -2,6 +2,7 @@ import { formatBackportStatusLines } from "./backport.js";
 import type { ChangeContext } from "./change-context.js";
 import { formatOpenQuestionStatusLines } from "./open-questions.js";
 import { changesPathRel, guidancePaths } from "./paths.js";
+import { formatRequirementStatusLines } from "./requirement-confidence.js";
 import type { Config } from "./schemas.js";
 import { type SearchRuntime, buildRetrievedInner } from "./search/index.js";
 import { formatTaskProgressLines } from "./task-progress.js";
@@ -52,9 +53,12 @@ export function formatStatus(ctx: ChangeContext): string {
   return lines.join("\n");
 }
 
-/** Status text plus open and deferred questions from the spec. */
+/** Status text plus open questions and requirement confidence counts from the spec. */
 export async function formatChangeStatus(ctx: ChangeContext): Promise<string> {
-  const extra = await formatOpenQuestionStatusLines(ctx.path);
+  const extra = [
+    ...(await formatOpenQuestionStatusLines(ctx.path)),
+    ...(await formatRequirementStatusLines(ctx.path)),
+  ];
   return extra.length ? `${formatStatus(ctx)}\n${extra.join("\n")}` : formatStatus(ctx);
 }
 

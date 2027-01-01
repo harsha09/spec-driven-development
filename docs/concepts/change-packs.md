@@ -45,6 +45,27 @@ Edit the block in the spec, or keep the same fields in `open-questions.yaml` in 
 
 A spec with no `Open questions` section still works. `sdd check` lists the entries. `sdd status` shows deferred questions and their reasons. Leaving the spec, and moving into the plan, stops while any question is `open` or `needs-owner-call`, or while a deferred question has no reason. The stop names the question and its owner. If `open-questions.yaml` is present and is not valid YAML, `sdd check` and the planning gate fail with that parse error. Answers from the clarify step are written onto this same list.
 
+## Requirement confidence
+
+A requirement can carry `confidence: high`, `medium`, or `low`. The field is optional. A spec that omits it still works, and a requirement with no confidence is counted as unset.
+
+On `feature.md` and `intent.md`, put each requirement in the `Requirements` list:
+
+```markdown
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence: low
+  reason: Archived-row policy is not settled.
+  question: Q1
+  follow-up:
+```
+
+`reason` is optional. Link a `low` item to an open question (`question: Q1`), a decision (`decision: <id>`), or a `follow-up` note. On `requirements.md`, the same values can sit in the Confidence, Reason, and Question columns.
+
+`sdd status` counts requirements by confidence. `sdd check` lists each requirement and warns when a `low` item has no linked open question or follow-up. Plans and tasks that name a requirement id show that id with its confidence. A stage gate can set `low_confidence_attention: true` so leaving the stage asks a reviewer to look at the `low` items. That flag is off unless the workflow sets it.
+
 ## Layout
 
 ```text

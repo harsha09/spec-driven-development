@@ -8,6 +8,11 @@ export const GateSchema = z.object({
   /** Role names, or human for a person listed on the team. */
   approvers: z.array(z.string().trim().min(1)).optional(),
   overridable: z.boolean().default(true),
+  /**
+   * When true, leaving the stage warns and lists requirements marked `low`.
+   * Off by default so existing gates stay unchanged.
+   */
+  low_confidence_attention: z.boolean().default(false),
 });
 
 export const ArtifactDefSchema = z.object({

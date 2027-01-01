@@ -1,0 +1,266 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "pathe";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  buildContext,
+  canLeaveStage,
+  countRequirementsByConfidence,
+  createChange,
+  defaultTemplatesDir,
+  formatChangeStatus,
+  initProject,
+  loadConfig,
+  parseRequirementsMarkdown,
+  runRequirementConfidenceCheck,
+} from "../index.js";
+
+const temps: string[] = [];
+
+afterEach(async () => {
+  while (temps.length) {
+    const dir = temps.pop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const FILLED_FEATURE = `# Feature
+
+Users need CSV export of the current report for offline analysis. Scope is the filtered result set. Success: the download finishes for a large result.
+`;
+
+async function featureProject() {
+  const root = await mkdtemp(join(tmpdir(), "sdd-conf-"));
+  temps.push(root);
+  await initProject({ projectRoot: root, agents: false });
+  const config = await loadConfig(root);
+  const ctx = await createChange({
+    projectRoot: root,
+    config,
+    title: "Export report rows",
+    workflowName: "feature",
+  });
+  return { root, config, ctx };
+}
+
+describe("parseRequirementsMarkdown", () => {
+  it("reads optional confidence, reason, and question from a requirements list", () => {
+    const items = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence: low
+  reason: Archived-row policy is not settled.
+  question: Q1
+- id: R2
+  text: Keep the current sort order.
+  confidence: high
+`);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      id: "R1",
+      confidence: "low",
+      reason: "Archived-row policy is not settled.",
+      question: "Q1",
+    });
+    expect(items[1]).toMatchObject({ id: "R2", confidence: "high" });
+  });
+
+  it("leaves confidence unset when the field is omitted", () => {
+    const items = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+`);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.confidence).toBeNull();
+    expect(countRequirementsByConfidence(items)).toEqual({
+      high: 0,
+      medium: 0,
+      low: 0,
+      unset: 1,
+    });
+  });
+
+  it("treats a spec with no requirements as an empty list", () => {
+    expect(parseRequirementsMarkdown(FILLED_FEATURE)).toEqual([]);
+  });
+
+  it("reads a requirements table and keeps a missing confidence column unset", () => {
+    const withColumn = parseRequirementsMarkdown(`# Requirements
+
+## Must have
+
+| ID | Requirement | Acceptance signal | Confidence |
+|----|-------------|-------------------|------------|
+| R-001 | Users shall add items. | Item appears | medium |
+| R-002 | Users shall mark bought. | Row is checked | |
+`);
+    expect(withColumn.map((item) => [item.id, item.confidence])).toEqual([
+      ["R-001", "medium"],
+      ["R-002", null],
+    ]);
+
+    const withoutColumn = parseRequirementsMarkdown(`# Requirements
+
+## Must have
+
+| ID | Requirement | Acceptance signal |
+|----|-------------|-------------------|
+| R-001 | Users shall add items. | Item appears |
+`);
+    expect(withoutColumn[0]?.confidence).toBeNull();
+  });
+
+  it("skips template requirement stubs", () => {
+    const items = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- id:
+  text:
+  confidence:
+  reason:
+  question:
+  follow-up:
+`);
+    expect(items).toEqual([]);
+  });
+});
+
+describe("requirement confidence check and status", () => {
+  it("ships the confidence field on the spec templates", async () => {
+    const dir = defaultTemplatesDir();
+    expect(await readFile(join(dir, "feature.md"), "utf8")).toContain("confidence:");
+    expect(await readFile(join(dir, "intent.md"), "utf8")).toContain("confidence:");
+    expect(await readFile(join(dir, "requirements.md"), "utf8")).toContain("Confidence");
+  });
+
+  it("keeps a spec without confidence working and omits status counts", async () => {
+    const { root, config, ctx } = await featureProject();
+    await writeFile(join(ctx.path, "feature.md"), FILLED_FEATURE, "utf8");
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toBe("Requirements: none listed.");
+    const status = await formatChangeStatus(await buildContext(root, config, ctx.id));
+    expect(status).not.toContain("Requirements:");
+    const allowed = await canLeaveStage(await buildContext(root, config, ctx.id), config);
+    expect(allowed.ok).toBe(true);
+  });
+
+  it("counts requirements by confidence in status and warns on unlinked low items", async () => {
+    const { root, config, ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence: high
+- id: R2
+  text: Include archived rows.
+  confidence: low
+`,
+      "utf8",
+    );
+    await writeFile(
+      join(ctx.path, "design.md"),
+      "# Design\n\n## Approach\n\nExport R1 and R2 from the reports API.\n",
+      "utf8",
+    );
+
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("Requirements: high 1, medium 0, low 1, unset 0");
+    expect(listed.stdout).toContain("R1 [high]");
+    expect(listed.stdout).toContain("R2 [low]");
+    expect(listed.stdout).toContain(
+      "warning: requirement R2 is low confidence and has no linked open question or follow-up.",
+    );
+    expect(listed.stdout).toContain("design.md: R1 (high), R2 (low)");
+
+    const status = await formatChangeStatus(await buildContext(root, config, ctx.id));
+    expect(status).toContain("Requirements: high 1, medium 0, low 1, unset 0");
+    expect(status).toContain("R2 low: Include archived rows.");
+    expect(status).toContain("design.md: R1 (high), R2 (low)");
+  });
+
+  it("does not warn when a low requirement links an open question", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R2
+  text: Include archived rows.
+  confidence: low
+  question: Q1
+
+## Open questions
+
+- id: Q1
+  question: Does export include archived rows?
+  owner: planner
+  answer:
+  status: deferred
+  reason: Decide after the first export ships.
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).not.toContain("has no linked open question or follow-up");
+  });
+
+  it("fails check when confidence is not high, medium, or low", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R1
+  text: Export the filtered report as CSV.
+  confidence: maybe
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.stdout).toContain('Requirement R1 has confidence "maybe"');
+  });
+
+  it("warns on leave only when the gate asks for low-confidence attention", async () => {
+    const { root, config, ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R2
+  text: Include archived rows.
+  confidence: low
+  follow-up: Confirm with the planner.
+`,
+      "utf8",
+    );
+    const quiet = await canLeaveStage(await buildContext(root, config, ctx.id), config);
+    expect(quiet.warnings.join("\n")).not.toContain("low-confidence");
+
+    const reloaded = await buildContext(root, config, ctx.id);
+    const intent = reloaded.workflow.stages.find((item) => item.id === "intent");
+    expect(intent).toBeTruthy();
+    intent!.gate.low_confidence_attention = true;
+    const warned = await canLeaveStage(reloaded, config);
+    expect(warned.ok).toBe(true);
+    expect(warned.warnings.join("\n")).toContain(
+      'Reviewer attention: low-confidence requirements on "intent": R2.',
+    );
+  });
+});

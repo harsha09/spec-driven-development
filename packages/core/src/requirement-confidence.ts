@@ -1,0 +1,542 @@
+import { join } from "pathe";
+import { h2Title } from "./artifacts.js";
+import type { ChangeContext } from "./change-context.js";
+import { pathExists, readText } from "./fs.js";
+import { findSpecPath, loadOpenQuestions } from "./open-questions.js";
+import { parseMarkdownTables } from "./personas.js";
+import type { RoleCommandResult } from "./role/types.js";
+import type { Stage } from "./schemas.js";
+
+export const CONFIDENCE_LEVELS = ["high", "medium", "low"] as const;
+
+export type ConfidenceLevel = (typeof CONFIDENCE_LEVELS)[number];
+
+export interface SpecRequirement {
+  id: string;
+  text: string;
+  /** Unset when the spec omits `confidence`. */
+  confidence: ConfidenceLevel | null;
+  invalidConfidence: string;
+  reason: string;
+  question: string;
+  decision: string;
+  followUp: string;
+}
+
+export interface ConfidenceCounts {
+  high: number;
+  medium: number;
+  low: number;
+  unset: number;
+}
+
+const SPEC_FILES = [
+  "feature.md",
+  "intent.md",
+  "requirements.md",
+  "vision.md",
+  "stories.md",
+  "story.md",
+] as const;
+
+const PLAN_TASK_FILES = [
+  "design.md",
+  "plan.md",
+  "tasks.md",
+  "hl-design.md",
+  "hld.md",
+  "lld.md",
+  "architecture.md",
+  "greenfield-architecture.md",
+  "features.md",
+] as const;
+
+const REQUIREMENT_SECTIONS = new Set([
+  "requirements",
+  "must have",
+  "should have",
+  "nice to have",
+  "nice to have (later)",
+]);
+
+const FIELD_KEYS = new Set([
+  "id",
+  "text",
+  "requirement",
+  "confidence",
+  "reason",
+  "question",
+  "open-question",
+  "decision",
+  "decision-ref",
+  "follow-up",
+  "followup",
+  "follow_up",
+]);
+
+function ok(stdout = ""): RoleCommandResult {
+  return { exitCode: 0, stdout };
+}
+
+function fail(stdout: string): RoleCommandResult {
+  return { exitCode: 1, stdout };
+}
+
+function isAsciiDigit(ch: string): boolean {
+  return ch >= "0" && ch <= "9";
+}
+
+function isConfidenceLevel(value: string): value is ConfidenceLevel {
+  return value === "high" || value === "medium" || value === "low";
+}
+
+function isEmptySection(text: string): boolean {
+  const trimmed = text.trim().toLowerCase();
+  if (!trimmed) return true;
+  if (trimmed === "-" || trimmed === "—" || trimmed === "–") return true;
+  if (trimmed === "none" || trimmed === "none.") return true;
+  let i = 0;
+  while (i < trimmed.length && isAsciiDigit(trimmed[i] ?? "")) i += 1;
+  if (i === 0) return false;
+  if (i === trimmed.length) return true;
+  return i === trimmed.length - 1 && trimmed[i] === ".";
+}
+
+function isPlaceholderText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (isEmptySection(trimmed)) return true;
+  if (/^R-?\d+$/i.test(trimmed)) return true;
+  return false;
+}
+
+function bulletRest(line: string): string | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 2) return null;
+  const mark = trimmed[0];
+  if (mark !== "-" && mark !== "*" && mark !== "+") return null;
+  const next = trimmed[1];
+  if (next !== " " && next !== "\t") return null;
+  return trimmed.slice(2).trim();
+}
+
+function parseFieldLine(line: string): { key: string; value: string } | null {
+  const trimmed = line.trim();
+  const colon = trimmed.indexOf(":");
+  if (colon <= 0) return null;
+  const key = trimmed.slice(0, colon).trim().toLowerCase();
+  if (!FIELD_KEYS.has(key)) return null;
+  return { key, value: trimmed.slice(colon + 1).trim() };
+}
+
+function blankRequirement(): SpecRequirement {
+  return {
+    id: "",
+    text: "",
+    confidence: null,
+    invalidConfidence: "",
+    reason: "",
+    question: "",
+    decision: "",
+    followUp: "",
+  };
+}
+
+function applyConfidence(item: SpecRequirement, raw: string): void {
+  const value = raw.trim().toLowerCase();
+  if (!value) {
+    item.confidence = null;
+    item.invalidConfidence = "";
+    return;
+  }
+  if (isConfidenceLevel(value)) {
+    item.confidence = value;
+    item.invalidConfidence = "";
+    return;
+  }
+  item.confidence = null;
+  item.invalidConfidence = raw.trim();
+}
+
+function applyField(item: SpecRequirement, key: string, value: string): void {
+  if (key === "id") item.id = value;
+  else if (key === "text" || key === "requirement") item.text = value;
+  else if (key === "confidence") applyConfidence(item, value);
+  else if (key === "reason") item.reason = value;
+  else if (key === "question" || key === "open-question") item.question = value;
+  else if (key === "decision" || key === "decision-ref") item.decision = value;
+  else if (key === "follow-up" || key === "followup" || key === "follow_up") item.followUp = value;
+}
+
+function finishRequirement(item: SpecRequirement, index: number): SpecRequirement | null {
+  const text = item.text.trim();
+  const id = item.id.trim();
+  if (!id && isPlaceholderText(text)) return null;
+  if (id && isPlaceholderText(text) && !item.confidence && !item.invalidConfidence) return null;
+  return {
+    ...item,
+    id: id || `R${index + 1}`,
+    text,
+  };
+}
+
+/** Pull `confidence: high` off a free-text requirement line. */
+function takeInlineConfidence(text: string): { text: string; confidence: string } {
+  const lower = text.toLowerCase();
+  const marker = "confidence:";
+  const at = lower.indexOf(marker);
+  if (at < 0) return { text: text.trim(), confidence: "" };
+  const before = text
+    .slice(0, at)
+    .trim()
+    .replace(/[,(]\s*$/, "")
+    .trim();
+  let rest = text.slice(at + marker.length).trim();
+  const cut = rest.search(/[,(]/);
+  if (cut >= 0) rest = rest.slice(0, cut).trim();
+  return { text: before, confidence: rest };
+}
+
+function looksLikeRequirementId(token: string): boolean {
+  if (token.length < 2) return false;
+  const upper = token.toUpperCase();
+  if (upper[0] !== "R") return false;
+  let i = 1;
+  if (upper[i] === "-") i += 1;
+  if (i >= upper.length) return false;
+  for (; i < upper.length; i++) {
+    if (!isAsciiDigit(upper[i] ?? "")) return false;
+  }
+  return true;
+}
+
+function splitIdAndText(rest: string): { id: string; text: string } {
+  const trimmed = rest.trim();
+  if (!trimmed) return { id: "", text: "" };
+  const field = parseFieldLine(trimmed);
+  if (field) return { id: "", text: trimmed };
+
+  let end = 0;
+  while (
+    end < trimmed.length &&
+    trimmed[end] !== " " &&
+    trimmed[end] !== "\t" &&
+    trimmed[end] !== ":"
+  ) {
+    end += 1;
+  }
+  const token = trimmed.slice(0, end).replace(/^\*+|\*+$/g, "");
+  if (!looksLikeRequirementId(token)) return { id: "", text: trimmed };
+  let text = trimmed.slice(end).trim();
+  if (text.startsWith(":")) text = text.slice(1).trim();
+  return { id: token, text };
+}
+
+function headerKey(header: string): string {
+  return header.trim().toLowerCase().replace(/[_/]+/g, " ").replace(/\s+/g, " ");
+}
+
+function tableColumnIndex(headers: string[], names: string[]): number {
+  const keys = headers.map(headerKey);
+  for (const name of names) {
+    const at = keys.indexOf(name);
+    if (at >= 0) return at;
+  }
+  return -1;
+}
+
+function parseRequirementTables(markdown: string): SpecRequirement[] {
+  const out: SpecRequirement[] = [];
+  for (const table of parseMarkdownTables(markdown)) {
+    const idAt = tableColumnIndex(table.headers, ["id", "requirement id"]);
+    const textAt = tableColumnIndex(table.headers, ["requirement", "requirements", "text"]);
+    if (idAt < 0 || textAt < 0) continue;
+    const confidenceAt = tableColumnIndex(table.headers, ["confidence"]);
+    const reasonAt = tableColumnIndex(table.headers, ["reason"]);
+    const questionAt = tableColumnIndex(table.headers, ["question", "open question"]);
+    const decisionAt = tableColumnIndex(table.headers, [
+      "decision",
+      "decision ref",
+      "decision-ref",
+    ]);
+    const followAt = tableColumnIndex(table.headers, ["follow-up", "follow up", "followup"]);
+    for (const row of table.rows) {
+      const item = blankRequirement();
+      item.id = (row[idAt] ?? "").trim();
+      item.text = (row[textAt] ?? "").trim();
+      if (confidenceAt >= 0) applyConfidence(item, row[confidenceAt] ?? "");
+      if (reasonAt >= 0) item.reason = (row[reasonAt] ?? "").trim();
+      if (questionAt >= 0) item.question = (row[questionAt] ?? "").trim();
+      if (decisionAt >= 0) item.decision = (row[decisionAt] ?? "").trim();
+      if (followAt >= 0) item.followUp = (row[followAt] ?? "").trim();
+      const done = finishRequirement(item, out.length);
+      if (done) out.push(done);
+    }
+  }
+  return out;
+}
+
+function sectionBodies(markdown: string): string[] {
+  const lines = markdown.split(/\r?\n/);
+  const bodies: string[] = [];
+  let current: string[] | null = null;
+  const flush = () => {
+    if (current) bodies.push(current.join("\n"));
+    current = null;
+  };
+  for (const line of lines) {
+    const title = h2Title(line);
+    if (title) {
+      flush();
+      if (REQUIREMENT_SECTIONS.has(title.toLowerCase())) current = [];
+      continue;
+    }
+    if (current) current.push(line);
+  }
+  flush();
+  return bodies;
+}
+
+function parseRequirementList(body: string): SpecRequirement[] {
+  const trimmed = body.trim();
+  if (!trimmed || isEmptySection(trimmed)) return [];
+  const items: SpecRequirement[] = [];
+  let current: SpecRequirement | null = null;
+  const flush = () => {
+    if (!current) return;
+    const done = finishRequirement(current, items.length);
+    if (done) items.push(done);
+    current = null;
+  };
+
+  for (const rawLine of body.split(/\r?\n/)) {
+    const line = rawLine.replace(/\t/g, "  ");
+    const trimmedLine = line.trim();
+    if (!trimmedLine || isEmptySection(trimmedLine)) continue;
+    if (trimmedLine.includes("|")) continue;
+    const rest = bulletRest(trimmedLine);
+    if (rest != null) {
+      flush();
+      current = blankRequirement();
+      const field = parseFieldLine(rest);
+      if (field) {
+        applyField(current, field.key, field.value);
+      } else {
+        const split = splitIdAndText(rest);
+        current.id = split.id;
+        const inline = takeInlineConfidence(split.text);
+        current.text = inline.text;
+        if (inline.confidence) applyConfidence(current, inline.confidence);
+      }
+      continue;
+    }
+    const field = parseFieldLine(trimmedLine);
+    if (field && current) applyField(current, field.key, field.value);
+  }
+  flush();
+  return items;
+}
+
+function mergeRequirements(
+  primary: SpecRequirement[],
+  overlay: SpecRequirement[],
+): SpecRequirement[] {
+  const byId = new Map<string, SpecRequirement>();
+  const order: string[] = [];
+  for (const item of [...primary, ...overlay]) {
+    const key = item.id.toLowerCase();
+    if (!byId.has(key)) order.push(key);
+    byId.set(key, item);
+  }
+  return order.map((key) => byId.get(key)!);
+}
+
+/** Parse requirement rows and optional confidence fields. Missing confidence stays unset. */
+export function parseRequirementsMarkdown(markdown: string): SpecRequirement[] {
+  const fromTables = parseRequirementTables(markdown);
+  const fromLists: SpecRequirement[] = [];
+  for (const body of sectionBodies(markdown)) {
+    fromLists.push(...parseRequirementList(body));
+  }
+  return mergeRequirements(fromTables, fromLists);
+}
+
+export function countRequirementsByConfidence(items: SpecRequirement[]): ConfidenceCounts {
+  const counts: ConfidenceCounts = { high: 0, medium: 0, low: 0, unset: 0 };
+  for (const item of items) {
+    if (item.confidence === "high") counts.high += 1;
+    else if (item.confidence === "medium") counts.medium += 1;
+    else if (item.confidence === "low") counts.low += 1;
+    else counts.unset += 1;
+  }
+  return counts;
+}
+
+export function formatConfidenceCounts(counts: ConfidenceCounts): string {
+  return `high ${counts.high}, medium ${counts.medium}, low ${counts.low}, unset ${counts.unset}`;
+}
+
+export function requirementHasFollowUp(item: SpecRequirement): boolean {
+  return Boolean(item.question.trim() || item.decision.trim() || item.followUp.trim());
+}
+
+export function lowConfidenceWithoutFollowUp(items: SpecRequirement[]): SpecRequirement[] {
+  return items.filter((item) => item.confidence === "low" && !requirementHasFollowUp(item));
+}
+
+export async function loadSpecRequirements(changeDir: string): Promise<SpecRequirement[]> {
+  let merged: SpecRequirement[] = [];
+  for (const name of SPEC_FILES) {
+    const path = join(changeDir, name);
+    if (!(await pathExists(path))) continue;
+    merged = mergeRequirements(merged, parseRequirementsMarkdown(await readText(path)));
+  }
+  if (!merged.length) {
+    const spec = await findSpecPath(changeDir);
+    if (spec) merged = parseRequirementsMarkdown(await readText(spec));
+  }
+  return merged;
+}
+
+function idMentioned(haystack: string, id: string): boolean {
+  const lower = haystack.toLowerCase();
+  const needle = id.toLowerCase();
+  let from = 0;
+  while (from <= lower.length - needle.length) {
+    const at = lower.indexOf(needle, from);
+    if (at < 0) return false;
+    const before = at === 0 ? "" : (lower[at - 1] ?? "");
+    const after = lower[at + needle.length] ?? "";
+    const beforeOk = !before || !/[a-z0-9]/i.test(before);
+    const afterOk = !after || !/[a-z0-9]/i.test(after);
+    if (beforeOk && afterOk) return true;
+    from = at + 1;
+  }
+  return false;
+}
+
+export interface PlanRequirementRef {
+  file: string;
+  id: string;
+  confidence: ConfidenceLevel | null;
+}
+
+export async function loadPlanRequirementRefs(
+  changeDir: string,
+  requirements: SpecRequirement[],
+): Promise<PlanRequirementRef[]> {
+  if (!requirements.length) return [];
+  const refs: PlanRequirementRef[] = [];
+  for (const name of PLAN_TASK_FILES) {
+    const path = join(changeDir, name);
+    if (!(await pathExists(path))) continue;
+    const body = await readText(path);
+    for (const item of requirements) {
+      if (!idMentioned(body, item.id)) continue;
+      refs.push({ file: name, id: item.id, confidence: item.confidence });
+    }
+  }
+  return refs;
+}
+
+function confidenceLabel(item: SpecRequirement): string {
+  if (item.invalidConfidence) return `invalid (${item.invalidConfidence})`;
+  return item.confidence ?? "unset";
+}
+
+function formatRequirementLine(item: SpecRequirement): string {
+  const bits = [`  ${item.id} [${confidenceLabel(item)}]`];
+  if (item.reason) bits.push(`reason: ${item.reason}`);
+  if (item.question) bits.push(`question: ${item.question}`);
+  if (item.decision) bits.push(`decision: ${item.decision}`);
+  if (item.followUp) bits.push(`follow-up: ${item.followUp}`);
+  const text = item.text || "(no text)";
+  return `${bits.join(" ")} — ${text}`;
+}
+
+function formatPlanRefLines(refs: PlanRequirementRef[]): string[] {
+  if (!refs.length) return [];
+  const byFile = new Map<string, PlanRequirementRef[]>();
+  for (const ref of refs) {
+    const list = byFile.get(ref.file) ?? [];
+    list.push(ref);
+    byFile.set(ref.file, list);
+  }
+  const lines = ["Plans and tasks:"];
+  for (const [file, list] of byFile) {
+    const shown = list.map((ref) => `${ref.id} (${ref.confidence ?? "unset"})`).join(", ");
+    lines.push(`  ${file}: ${shown}`);
+  }
+  return lines;
+}
+
+export async function formatRequirementStatusLines(changeDir: string): Promise<string[]> {
+  const items = await loadSpecRequirements(changeDir);
+  if (!items.length) return [];
+  const counts = countRequirementsByConfidence(items);
+  const lines = ["", `Requirements: ${formatConfidenceCounts(counts)}`];
+  for (const item of items) {
+    lines.push(`  - ${item.id} ${confidenceLabel(item)}: ${item.text || "(no text)"}`);
+  }
+  const refs = await loadPlanRequirementRefs(changeDir, items);
+  if (refs.length) {
+    lines.push(...formatPlanRefLines(refs));
+  }
+  return lines;
+}
+
+export async function runRequirementConfidenceCheck(
+  changeDir: string | undefined,
+): Promise<RoleCommandResult> {
+  if (!changeDir) return ok("Requirements: no active change.");
+  const items = await loadSpecRequirements(changeDir);
+  if (!items.length) return ok("Requirements: none listed.");
+
+  const counts = countRequirementsByConfidence(items);
+  const lines = [`Requirements: ${formatConfidenceCounts(counts)}`];
+  for (const item of items) lines.push(formatRequirementLine(item));
+
+  const refs = await loadPlanRequirementRefs(changeDir, items);
+  lines.push(...formatPlanRefLines(refs));
+
+  const invalid = items.filter((item) => item.invalidConfidence);
+  for (const item of invalid) {
+    lines.push(
+      `Requirement ${item.id} has confidence "${item.invalidConfidence}". Use high, medium, or low.`,
+    );
+  }
+
+  const questions = await loadOpenQuestions(changeDir);
+  const questionIds = new Set(questions.questions.map((q) => q.id.toLowerCase()));
+  for (const item of items) {
+    if (item.question && !questionIds.has(item.question.toLowerCase())) {
+      lines.push(
+        `warning: requirement ${item.id} links question ${item.question}, which is not on the open questions list.`,
+      );
+    }
+  }
+
+  for (const item of lowConfidenceWithoutFollowUp(items)) {
+    lines.push(
+      `warning: requirement ${item.id} is low confidence and has no linked open question or follow-up.`,
+    );
+  }
+
+  if (invalid.length) return fail(lines.join("\n"));
+  return ok(lines.join("\n"));
+}
+
+/** Optional gate flag: warn so a reviewer looks at low-confidence requirements. */
+export async function lowConfidenceAttentionWarnings(
+  ctx: ChangeContext,
+  stage: Stage | undefined,
+): Promise<string[]> {
+  if (!stage?.gate?.low_confidence_attention) return [];
+  const items = await loadSpecRequirements(ctx.path);
+  const lows = items.filter((item) => item.confidence === "low");
+  if (!lows.length) return [];
+  const listed = lows.map((item) => item.id).join(", ");
+  return [
+    `Reviewer attention: low-confidence requirements on "${stage.id}": ${listed}. This warning can be ignored.`,
+  ];
+}

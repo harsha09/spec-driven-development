@@ -3,6 +3,7 @@ import { incompleteArtifactReason } from "./artifacts.js";
 import { type ChangeContext, buildContext, saveChangeMeta } from "./change-context.js";
 import { pathExists, readText } from "./fs.js";
 import { planningEntryErrors } from "./open-questions.js";
+import { lowConfidenceAttentionWarnings } from "./requirement-confidence.js";
 import { HUMAN_SIGNOFF_COMMAND, checkHumanSignoff } from "./role/signoff.js";
 import { sandboxLogMatchesHead } from "./sandbox/exec.js";
 import { loadReadySandbox, sandboxHeadSha } from "./sandbox/record.js";
@@ -197,6 +198,8 @@ export async function canLeaveStage(
       );
     }
   }
+
+  warnings.push(...(await lowConfidenceAttentionWarnings(ctx, stage)));
 
   // Optional stages: remind agent/human they can skip
   if (stage.optional || stage.kind === "clarify" || stage.kind === "brainstorm") {
