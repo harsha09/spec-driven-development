@@ -18,6 +18,15 @@
 
 -
 
+## Requirements
+
+- id:
+  text:
+  confidence:
+  reason:
+  question:
+  follow-up:
+
 ## Open questions
 
 -

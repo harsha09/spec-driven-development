@@ -192,6 +192,8 @@ gate:
   approvers: [human]
 ```
 
+Set `low_confidence_attention: true` on a gate when leaving that stage should warn and list requirements marked `low`. The flag is off when omitted. See [Requirement confidence](../concepts/change-packs#requirement-confidence).
+
 `items_from: tasks/T-*.md` writes one row to `items.yaml` for each matching file when that stage starts. The row id is the file name without its extension. A later sync keeps `done` on the same id. `team-software` sets this on implement, and the plan stage writes `tasks/T-001.md`. Every `team-software` stage is a hard gate whose approver is `human`, so `sdd next` waits for `sdd team signoff` on that commit. Merge stays a person action after `po_signoff`.
 
 ## Merge gates

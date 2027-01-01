@@ -169,3 +169,24 @@ export type {
   OpenQuestion,
   OpenQuestionStatus,
 } from "./open-questions.js";
+export {
+  CONFIDENCE_LEVELS,
+  canonicalRequirementId,
+  countRequirementsByConfidence,
+  duplicateRequirementIds,
+  formatConfidenceCounts,
+  formatRequirementStatusLines,
+  loadPlanRequirementRefs,
+  loadSpecRequirements,
+  lowConfidenceAttentionWarnings,
+  lowConfidenceWithoutFollowUp,
+  parseRequirementsMarkdown,
+  requirementHasFollowUp,
+  runRequirementConfidenceCheck,
+} from "./requirement-confidence.js";
+export type {
+  ConfidenceCounts,
+  ConfidenceLevel,
+  PlanRequirementRef,
+  SpecRequirement,
+} from "./requirement-confidence.js";

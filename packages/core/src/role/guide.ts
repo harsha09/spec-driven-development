@@ -429,8 +429,16 @@ async function templateHeadings(root: string, template: string | undefined): Pro
   const headings: string[] = [];
   for (const line of (await readText(path)).split(/\r?\n/)) {
     const title = h2Title(line);
-    // Optional structured list. A missing or stub section does not block the draft.
-    if (title && title.toLowerCase() !== "open questions") headings.push(title);
+    // Optional structured lists. A missing or stub section does not block the draft.
+    const key = title?.toLowerCase() ?? "";
+    if (
+      title &&
+      key !== "open questions" &&
+      key !== "requirements" &&
+      key !== "requirements implemented"
+    ) {
+      headings.push(title);
+    }
   }
   return headings;
 }

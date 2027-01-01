@@ -35,6 +35,8 @@ When `sdd next` blocks on an empty template, the error names the **stage id** an
 
 Keep unresolved items in the spec under `## Open questions`, with an id, owner, and status. `sdd next` will not move from the spec into the plan while a question is `open` or `needs-owner-call`. A question deferred with a reason shows in `sdd status`. Specs that omit the section still advance. See [Open questions](../concepts/change-packs#open-questions).
 
+Mark how sure each requirement is with `confidence: high`, `medium`, or `low` under `## Requirements`. Levels are case-insensitive. Leave the field off, or leave `confidence:` empty, when you do not need it. An inline level counts only when it is the last word. `sdd status` counts the levels. `sdd check` warns when a `low` requirement has no linked open question or follow-up. See [Requirement confidence](../concepts/change-packs#requirement-confidence).
+
 ---
 
 ## 1. One-time setup

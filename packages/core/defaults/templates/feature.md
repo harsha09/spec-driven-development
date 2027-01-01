@@ -22,6 +22,15 @@
 
 -
 
+## Requirements
+
+- id:
+  text:
+  confidence:
+  reason:
+  question:
+  follow-up:
+
 ## Risks / open questions
 
 -

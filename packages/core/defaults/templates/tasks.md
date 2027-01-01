@@ -10,6 +10,6 @@
 
 ## Traceability
 
-| Task | Story / design ref |
-|------|--------------------|
-| | |
+| Task | Requirement | Confidence |
+|------|-------------|------------|
+| | | |
