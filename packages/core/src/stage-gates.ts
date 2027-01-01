@@ -4,7 +4,7 @@ import { type ChangeContext, buildContext, saveChangeMeta } from "./change-conte
 import { pathExists, readText } from "./fs.js";
 import { HUMAN_SIGNOFF_COMMAND, checkHumanSignoff } from "./role/signoff.js";
 import { sandboxLogMatchesHead } from "./sandbox/exec.js";
-import { loadReadySandbox } from "./sandbox/record.js";
+import { loadReadySandbox, sandboxHeadSha } from "./sandbox/record.js";
 import type { Config, Stage } from "./schemas.js";
 import { nowIso } from "./slug.js";
 import {
@@ -169,9 +169,16 @@ export async function canLeaveStage(
     // Gate on the required commands only: each must have run and exited 0 in the
     // last verify. Optional failures make `sdd verify` fail but do not block here.
     const lastRun = ctx.meta.verify_results?.[stage.id];
-    const verifyOk = requiredCmds.every((c) =>
+    let verifyOk = requiredCmds.every((c) =>
       lastRun?.results?.some((r) => r.name === c.name && r.exitCode === 0),
     );
+    if (verifyOk && projectRoot && lastRun?.head_sha) {
+      const sandbox = await loadReadySandbox(projectRoot, ctx.id);
+      if (!("error" in sandbox) && !("missing" in sandbox)) {
+        const head = await sandboxHeadSha(sandbox.worktree);
+        if (!head || lastRun.head_sha !== head) verifyOk = false;
+      }
+    }
     const humanOverride = gateState?.status === "waived" || gateState?.status === "approved";
     if (!verifyOk && !humanOverride) {
       errors.push(

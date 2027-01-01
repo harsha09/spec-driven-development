@@ -2,10 +2,9 @@ import { spawn } from "node:child_process";
 import { join } from "pathe";
 import { buildContext, saveChangeMeta } from "./change.js";
 import { ensureDir, pathExists, readText, writeText } from "./fs.js";
-import { getHeadSha } from "./git-head.js";
 import { readLatestSandboxLog, writeSandboxVerifyLog } from "./sandbox/exec.js";
 import { loadSandboxProfile, profileEnv } from "./sandbox/profile.js";
-import { loadReadySandbox, sandboxHeadSha } from "./sandbox/record.js";
+import { loadReadySandbox, resolveVerifyHeadSha, sandboxHeadSha } from "./sandbox/record.js";
 import type { Config } from "./schemas.js";
 import { nowIso } from "./slug.js";
 import { getStage } from "./workflow.js";
@@ -179,11 +178,8 @@ export async function runLocalVerify(
   const sandbox = await loadReadySandbox(projectRoot, changeId);
   const sandboxReady = !("error" in sandbox) && !("missing" in sandbox);
   const headSha =
-    opts?.headSha !== undefined
-      ? opts.headSha
-      : sandboxReady
-        ? await sandboxHeadSha(sandbox.worktree)
-        : await getHeadSha(projectRoot);
+    opts?.headSha !== undefined ? opts.headSha : await resolveVerifyHeadSha(projectRoot, changeId);
+  const staleHint = sandboxReady ? `Run sdd verify ${changeId}.` : `Run sdd sync ${changeId}.`;
   const anyRecordedSha = Object.entries(ctx.meta.verify_results ?? {}).find(
     ([, recorded]) => recorded.head_sha,
   );
@@ -192,11 +188,14 @@ export async function runLocalVerify(
       `Cannot validate recorded SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${anyRecordedSha[0]}.head_sha because Git HEAD is unavailable.`,
     );
   }
-  for (const [resultStage, recorded] of Object.entries(ctx.meta.verify_results ?? {})) {
-    if (recorded.head_sha && headSha && recorded.head_sha !== headSha) {
-      throw new Error(
-        `Stale SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${resultStage}.head_sha: recorded ${recorded.head_sha}, current HEAD ${headSha}. Run sdd sync ${changeId}.`,
-      );
+  // An open sandbox re-runs at the worktree HEAD and replaces the old record.
+  if (!sandboxReady) {
+    for (const [resultStage, recorded] of Object.entries(ctx.meta.verify_results ?? {})) {
+      if (recorded.head_sha && headSha && recorded.head_sha !== headSha) {
+        throw new Error(
+          `Stale SHA in ${join(ctx.path, "meta.yaml")} at verify_results.${resultStage}.head_sha: recorded ${recorded.head_sha}, current HEAD ${headSha}. ${staleHint}`,
+        );
+      }
     }
   }
 
@@ -220,9 +219,9 @@ export async function runLocalVerify(
           `Cannot validate SHA in ${summaryPath}:${line} because Git HEAD is unavailable.`,
         );
       }
-      if (headSha && reportSha !== "none" && reportSha !== headSha) {
+      if (!sandboxReady && headSha && reportSha !== "none" && reportSha !== headSha) {
         throw new Error(
-          `Stale SHA in ${summaryPath}:${line}: recorded ${reportSha}, current HEAD ${headSha}. Run sdd sync ${changeId}.`,
+          `Stale SHA in ${summaryPath}:${line}: recorded ${reportSha}, current HEAD ${headSha}. ${staleHint}`,
         );
       }
       if (reportResult && Number(marker[3]) !== reportResult.results.length) {

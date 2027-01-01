@@ -9,6 +9,7 @@ import { isAbsolute, join, relative } from "pathe";
 import { z } from "zod";
 import { loadChangeMeta } from "../change-context.js";
 import { loadConfig } from "../config.js";
+import { getHeadSha } from "../git-head.js";
 import {
   type LeaseInspection,
   type SandboxLease,
@@ -994,6 +995,18 @@ export async function sandboxHeadSha(worktree: string): Promise<string | null> {
   if (found.code !== 0) return null;
   const sha = found.stdout.trim().toLowerCase();
   return SHA.test(sha) ? sha : null;
+}
+
+/** HEAD used for verify records: the open sandbox worktree, otherwise the project root. */
+export async function resolveVerifyHeadSha(
+  projectRoot: string,
+  changeId: string,
+): Promise<string | null> {
+  const loaded = await loadReadySandbox(projectRoot, changeId);
+  if (!("error" in loaded) && !("missing" in loaded)) {
+    return sandboxHeadSha(loaded.worktree);
+  }
+  return getHeadSha(projectRoot);
 }
 
 export async function writeSandboxRunPid(recordDir: string, pid: number): Promise<boolean> {

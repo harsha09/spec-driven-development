@@ -10,6 +10,7 @@ import {
   buildContext,
   canLeaveStage,
   closeSandbox,
+  completeChange,
   createChange,
   initProject,
   loadConfig,
@@ -18,8 +19,10 @@ import {
   pathExists,
   runInSandbox,
   runLocalVerify,
+  sandboxHeadSha,
   sandboxLogMatchesHead,
   stopSandboxCommand,
+  syncChangeHead,
 } from "../index.js";
 
 const exec = promisify(execFile);
@@ -284,6 +287,67 @@ describe("sandbox command log", () => {
     expect(log.exitCode).toBe(0);
     expect(log.headSha).toMatch(/^[0-9a-f]{40}$/);
     expect(await sandboxLogMatchesHead(root, id)).toBe(true);
+    expect((await closeSandbox(root, id)).exitCode).toBe(0);
+  });
+
+  it("re-verifies after a sandbox commit and lets complete use the new HEAD", async () => {
+    const root = await project();
+    const id = await addChange(root, "Sandbox commit verify");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    const worktree = join(root, ".sdd", "sandboxes", id, "worktree");
+    const firstHead = await sandboxHeadSha(worktree);
+    const projectHead = await git(root, ["rev-parse", "HEAD"]);
+    expect(firstHead).toBe(projectHead);
+
+    const first = await runLocalVerify(root, config, id);
+    expect(first.ok, first.reason).toBe(true);
+    const firstMeta = await buildContext(root, config, id);
+    expect(firstMeta.meta.verify_results?.local_verify?.head_sha).toBe(firstHead);
+
+    await writeFile(join(worktree, "sandbox-note.txt"), "after\n");
+    await git(worktree, ["add", "sandbox-note.txt"]);
+    await git(worktree, ["commit", "-m", "sandbox edit"]);
+    const secondHead = await sandboxHeadSha(worktree);
+    expect(secondHead).toMatch(/^[0-9a-f]{40}$/);
+    expect(secondHead).not.toBe(firstHead);
+    expect(await git(root, ["rev-parse", "HEAD"])).toBe(projectHead);
+
+    const blocked = await canLeaveStage(await buildContext(root, config, id), config, root);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.errors.join("\n")).toContain("sandbox log");
+
+    const second = await runLocalVerify(root, config, id);
+    expect(second.ok, second.reason).toBe(true);
+    const secondMeta = await buildContext(root, config, id);
+    expect(secondMeta.meta.verify_results?.local_verify?.head_sha).toBe(secondHead);
+    const log = JSON.parse(
+      await readFile(join(root, ".sdd", "sandboxes", id, "logs", "latest.json"), "utf8"),
+    ) as { kind: string; headSha: string };
+    expect(log.kind).toBe("verify");
+    expect(log.headSha).toBe(secondHead);
+
+    const done = await completeChange(root, config, id);
+    expect(done.ctx.meta.status).toBe("completed");
+  });
+
+  it("syncs recorded verify SHAs to the open sandbox HEAD", async () => {
+    const root = await project();
+    const id = await addChange(root, "Sandbox sync head");
+    const config = await loadConfig(root);
+    await advanceStage(root, config, id);
+    expect((await openSandbox(root, id)).exitCode).toBe(0);
+    expect((await runLocalVerify(root, config, id)).ok).toBe(true);
+    const worktree = join(root, ".sdd", "sandboxes", id, "worktree");
+    await writeFile(join(worktree, "sandbox-note.txt"), "after\n");
+    await git(worktree, ["add", "sandbox-note.txt"]);
+    await git(worktree, ["commit", "-m", "sandbox edit"]);
+    const sandboxHead = await sandboxHeadSha(worktree);
+    const synced = await syncChangeHead(root, config, id);
+    expect(synced.headSha).toBe(sandboxHead);
+    expect(synced.headSha).not.toBe(await git(root, ["rev-parse", "HEAD"]));
+    expect(synced.updatedResults).toBe(1);
     expect((await closeSandbox(root, id)).exitCode).toBe(0);
   });
 });
