@@ -138,7 +138,7 @@ describe("parseRequirementsMarkdown", () => {
     expect(trailing[0]?.text).toBe("Export the filtered report as CSV");
   });
 
-  it("attaches a nested confidence bullet and keeps colliding generated ids", () => {
+  it("attaches a nested confidence bullet and keeps flat generated ids", () => {
     const nested = parseRequirementsMarkdown(`# Feature
 
 ## Requirements
@@ -154,24 +154,49 @@ describe("parseRequirementsMarkdown", () => {
       followUp: "Confirm archived rows with the planner.",
     });
 
-    const collided = parseRequirementsMarkdown(`# Feature
+    const flat = parseRequirementsMarkdown(`# Feature
 
 ## Requirements
 
-- id: R2
-  text: Keep the current sort order.
-- Include a checksum on the download.
-- id: R2
-  text: Retry a failed download once.
+- Export reports.
+- Import reports.
 `);
-    expect(collided.map((item) => item.text)).toEqual([
-      "Keep the current sort order.",
-      "Include a checksum on the download.",
-      "Retry a failed download once.",
+    expect(flat.map((item) => item.id)).toEqual(["R1", "R2"]);
+  });
+
+  it("reserves explicit ids before numbering nested and unnumbered requirements", () => {
+    const nested = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- R1: Export reports.
+  - Support CSV.
+  - Support JSON.
+- R2: Import reports.
+  confidence: low
+  question: Q1
+  decision: D1
+`);
+    expect(nested.map((item) => [item.id, item.text, item.confidence])).toEqual([
+      ["R1", "Export reports.", null],
+      ["R3", "Support CSV.", null],
+      ["R4", "Support JSON.", null],
+      ["R2", "Import reports.", "low"],
     ]);
-    expect(new Set(collided.map((item) => item.id)).size).toBe(3);
-    expect(collided[0]?.id).toBe("R2");
-    expect(collided[1]?.id).toBe("R1");
+
+    const mixed = parseRequirementsMarkdown(`# Feature
+
+## Requirements
+
+- Export reports.
+- R1: Import reports.
+- R2: Delete reports.
+`);
+    expect(mixed.map((item) => [item.id, item.text])).toEqual([
+      ["R3", "Export reports."],
+      ["R1", "Import reports."],
+      ["R2", "Delete reports."],
+    ]);
   });
 
   it("reads an empty confidence field as unset and accepts mixed-case levels", () => {
@@ -325,6 +350,66 @@ describe("requirement confidence check and status", () => {
     const listed = await runRequirementConfidenceCheck(ctx.path);
     expect(listed.exitCode).toBe(1);
     expect(listed.stdout).toContain('Requirement R1 has confidence "maybe"');
+  });
+
+  it("links design.md R2 to the explicit import requirement", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- R1: Export reports.
+  - Support CSV.
+  - Support JSON.
+- R2: Import reports.
+  confidence: low
+  question: Q1
+  decision: D1
+
+## Open questions
+
+- id: Q1
+  question: Does import include archived rows?
+  owner: planner
+  answer:
+  status: deferred
+  reason: Decide after the first import ships.
+`,
+      "utf8",
+    );
+    await writeFile(
+      join(ctx.path, "design.md"),
+      "# Design\n\n## Approach\n\nImplement R2 only.\n",
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain("R2 [low]");
+    expect(listed.stdout).toContain("Import reports.");
+    expect(listed.stdout).toContain("design.md: R2 (low)");
+    expect(listed.stdout).not.toContain("R2-2");
+    expect(listed.stdout).not.toContain("R2 [unset] — Support CSV.");
+  });
+
+  it("fails check when two requirements share the same explicit id", async () => {
+    const { ctx } = await featureProject();
+    await writeFile(
+      join(ctx.path, "feature.md"),
+      `${FILLED_FEATURE}
+## Requirements
+
+- id: R2
+  text: Keep the current sort order.
+- id: R2
+  text: Retry a failed download once.
+`,
+      "utf8",
+    );
+    const listed = await runRequirementConfidenceCheck(ctx.path);
+    expect(listed.exitCode).toBe(1);
+    expect(listed.stdout).toContain("Duplicate requirement id R2.");
+    expect(listed.stdout).not.toContain("R2-2");
   });
 
   it("fails check when a confidence field value contains a pipe", async () => {

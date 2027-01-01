@@ -172,6 +172,7 @@ export type {
 export {
   CONFIDENCE_LEVELS,
   countRequirementsByConfidence,
+  duplicateRequirementIds,
   formatConfidenceCounts,
   formatRequirementStatusLines,
   loadPlanRequirementRefs,

@@ -247,28 +247,36 @@ function nextGeneratedId(used: Set<string>): string {
   return `R${n}`;
 }
 
-function uniqueRequirementId(preferred: string, used: Set<string>): string {
-  const trimmed = preferred.trim();
-  if (trimmed && !used.has(trimmed.toLowerCase())) return trimmed;
-  if (trimmed) {
-    let n = 2;
-    let candidate = `${trimmed}-${n}`;
-    while (used.has(candidate.toLowerCase())) {
-      n += 1;
-      candidate = `${trimmed}-${n}`;
-    }
-    return candidate;
-  }
-  return nextGeneratedId(used);
-}
-
-function assignUniqueIds(items: SpecRequirement[]): SpecRequirement[] {
+/** Reserve every explicit id, then give generated ids the next free R-number. */
+function assignGeneratedIds(items: SpecRequirement[]): SpecRequirement[] {
   const used = new Set<string>();
+  for (const item of items) {
+    const id = item.id.trim();
+    if (id) used.add(id.toLowerCase());
+  }
   return items.map((item) => {
-    const id = uniqueRequirementId(item.id, used);
+    const explicit = item.id.trim();
+    if (explicit) return { ...item, id: explicit };
+    const id = nextGeneratedId(used);
     used.add(id.toLowerCase());
     return { ...item, id };
   });
+}
+
+export function duplicateRequirementIds(items: SpecRequirement[]): string[] {
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const item of items) {
+    const id = item.id.trim();
+    if (!id) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) {
+      if (!duplicates.some((entry) => entry.toLowerCase() === key)) duplicates.push(id);
+    } else {
+      seen.add(key);
+    }
+  }
+  return duplicates;
 }
 
 function looksLikeRequirementId(token: string): boolean {
@@ -347,7 +355,7 @@ function parseRequirementTables(markdown: string): SpecRequirement[] {
       if (done) out.push(done);
     }
   }
-  return assignUniqueIds(out);
+  return out;
 }
 
 function sectionBodies(markdown: string): string[] {
@@ -421,43 +429,54 @@ function parseRequirementList(body: string): SpecRequirement[] {
     if (field && current) applyField(current, field.key, field.value);
   }
   flush();
-  return assignUniqueIds(items);
+  return items;
 }
 
-function mergeRequirements(
+function overlayExplicitIds(
   primary: SpecRequirement[],
   overlay: SpecRequirement[],
 ): SpecRequirement[] {
-  const byId = new Map<string, SpecRequirement>();
-  const order: string[] = [];
-  for (const item of primary) {
-    const key = item.id.toLowerCase();
-    if (!byId.has(key)) order.push(key);
-    byId.set(key, item);
-  }
-  const used = new Set(order);
+  const overlayCounts = new Map<string, number>();
   for (const item of overlay) {
-    const key = item.id.toLowerCase();
-    if (byId.has(key)) {
-      byId.set(key, item);
-      continue;
-    }
-    const id = uniqueRequirementId(item.id, used);
-    used.add(id.toLowerCase());
-    order.push(id.toLowerCase());
-    byId.set(id.toLowerCase(), { ...item, id });
+    const key = item.id.trim().toLowerCase();
+    if (!key) continue;
+    overlayCounts.set(key, (overlayCounts.get(key) ?? 0) + 1);
   }
-  return order.map((key) => byId.get(key)!);
+  const primaryCounts = new Map<string, number>();
+  for (const item of primary) {
+    const key = item.id.trim().toLowerCase();
+    if (!key) continue;
+    primaryCounts.set(key, (primaryCounts.get(key) ?? 0) + 1);
+  }
+  const replaced = new Set<string>();
+  const out = primary.map((item) => {
+    const key = item.id.trim().toLowerCase();
+    if (!key || primaryCounts.get(key) !== 1 || overlayCounts.get(key) !== 1) return item;
+    const match = overlay.find((row) => row.id.trim().toLowerCase() === key);
+    if (!match) return item;
+    replaced.add(key);
+    return match;
+  });
+  for (const item of overlay) {
+    const key = item.id.trim().toLowerCase();
+    if (key && replaced.has(key)) continue;
+    out.push(item);
+  }
+  return out;
 }
 
-/** Parse requirement rows and optional confidence fields. Missing confidence stays unset. */
-export function parseRequirementsMarkdown(markdown: string): SpecRequirement[] {
+function parseRequirementsRaw(markdown: string): SpecRequirement[] {
   const fromTables = parseRequirementTables(markdown);
   const fromLists: SpecRequirement[] = [];
   for (const body of sectionBodies(markdown)) {
     fromLists.push(...parseRequirementList(body));
   }
-  return mergeRequirements(fromTables, fromLists);
+  return overlayExplicitIds(fromTables, fromLists);
+}
+
+/** Parse requirement rows and optional confidence fields. Missing confidence stays unset. */
+export function parseRequirementsMarkdown(markdown: string): SpecRequirement[] {
+  return assignGeneratedIds(parseRequirementsRaw(markdown));
 }
 
 export function countRequirementsByConfidence(items: SpecRequirement[]): ConfidenceCounts {
@@ -484,17 +503,17 @@ export function lowConfidenceWithoutFollowUp(items: SpecRequirement[]): SpecRequ
 }
 
 export async function loadSpecRequirements(changeDir: string): Promise<SpecRequirement[]> {
-  let merged: SpecRequirement[] = [];
+  const raw: SpecRequirement[] = [];
   for (const name of SPEC_FILES) {
     const path = join(changeDir, name);
     if (!(await pathExists(path))) continue;
-    merged = mergeRequirements(merged, parseRequirementsMarkdown(await readText(path)));
+    raw.push(...parseRequirementsRaw(await readText(path)));
   }
-  if (!merged.length) {
+  if (!raw.length) {
     const spec = await findSpecPath(changeDir);
-    if (spec) merged = parseRequirementsMarkdown(await readText(spec));
+    if (spec) raw.push(...parseRequirementsRaw(await readText(spec)));
   }
-  return merged;
+  return assignGeneratedIds(raw);
 }
 
 function idMentioned(haystack: string, id: string): boolean {
@@ -595,6 +614,11 @@ export async function runRequirementConfidenceCheck(
   const lines = [`Requirements: ${formatConfidenceCounts(counts)}`];
   for (const item of items) lines.push(formatRequirementLine(item));
 
+  const duplicates = duplicateRequirementIds(items);
+  for (const id of duplicates) {
+    lines.push(`Duplicate requirement id ${id}.`);
+  }
+
   const refs = await loadPlanRequirementRefs(changeDir, items);
   lines.push(...formatPlanRefLines(refs));
 
@@ -621,7 +645,7 @@ export async function runRequirementConfidenceCheck(
     );
   }
 
-  if (invalid.length) return fail(lines.join("\n"));
+  if (invalid.length || duplicates.length) return fail(lines.join("\n"));
   return ok(lines.join("\n"));
 }
 
